@@ -1,0 +1,3 @@
+# Signatures cover exact bytes, so git must store every vector here as it is.
+# The vectors are this folder's files; its folders keep the root's rules.
+/* -text

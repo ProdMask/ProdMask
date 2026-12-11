@@ -248,6 +248,16 @@ A finding is a shape: a masked value can look the same as a real one, and only a
 
 The scan judges shapes. To count the real production values a dump still holds, use the leak check on it: `prodmask leak-check compare --dump`, with a hash file made from production (see [Check a staging database for real values](#check-a-staging-database-for-real-values)).
 
+## Check an evidence report
+
+prodmask Pro can sign a report of each copy it makes. `prodmask evidence verify` checks one, with no database, licence or network:
+
+```bash
+prodmask evidence verify --key customer.pub prodmask-evidence-20261201-100000-abcdefghij23.json
+```
+
+It checks that the report was signed with the key you give, that the file hasn't changed since, and with `--dump FILE` that a dump is the one the report names. A pass shows who holds the key that signed the file, not that prodmask computed the report. `ssh-keygen -Y verify` checks the same signature. See [docs/evidence.md](docs/evidence.md).
+
 ## What it does to your database
 
 `prodmask scan` is built to be safe to run against production:

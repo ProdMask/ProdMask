@@ -1,0 +1,2 @@
+A plain text file, signed with ssh-keygen -Y sign -n prodmask-evidence.
+Its signature covers these bytes exactly, line endings included.

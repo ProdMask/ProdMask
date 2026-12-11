@@ -18,6 +18,7 @@ into staging: personal data, secrets, and settings that would email or charge
 real customers. It only reads, and it never prints the data it samples.
 
 Usage:
+  prodmask evidence verify [flags] REPORT         check a signed evidence report from prodmask Pro
   prodmask leak-check key|hash|compare [flags]    count real production values on a staging database
   prodmask mcp [flags]                            serve a database to a coding agent over MCP (read-only)
   prodmask scan [flags]                           scan a database (read-only)
@@ -124,6 +125,7 @@ func TestRegister(t *testing.T) {
 
 	wantPro := "About.\n\nUsage:\n" +
 		"  prodmask copy [flags]                           make a copy\n" +
+		"  prodmask evidence verify [flags] REPORT         check a signed evidence report from prodmask Pro\n" +
 		"  prodmask leak-check key|hash|compare [flags]    count real production values on a staging database\n" +
 		"  prodmask mcp [flags]                            serve a database to a coding agent over MCP (read-only)\n" +
 		"  prodmask scan [flags]                           scan a database (read-only)\n" +
@@ -147,7 +149,7 @@ func TestRegister(t *testing.T) {
 	for _, c := range a.Commands() {
 		names = append(names, c.Name)
 	}
-	if strings.Join(names, " ") != "copy leak-check mcp scan version" {
+	if strings.Join(names, " ") != "copy evidence leak-check mcp scan version" {
 		t.Errorf("Commands: got %q", names)
 	}
 

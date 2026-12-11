@@ -1,0 +1,22 @@
+{
+  "format": "prodmask-evidence/1",
+  "run_id": "abcdefghij23",
+  "made": "2026-12-01T11:00:00Z",
+  "tool": {
+    "version_line": "prodmask Pro 1.0.0",
+    "scan_version": "v0.15.0",
+    "generators": 2
+  },
+  "licence": {
+    "licensee": "Example Ltd",
+    "plan": "pro"
+  },
+  "outcome": {
+    "kind": "in_place",
+    "sentence": "The copy passed verification and is in place."
+  },
+  "output": {
+    "kind": "database",
+    "database": "shop_staging"
+  }
+}

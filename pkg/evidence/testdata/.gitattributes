@@ -1,0 +1,3 @@
+# Signatures cover exact bytes, and one vector keeps CRLF line endings on
+# purpose, so git must store every file here as it is.
+* -text

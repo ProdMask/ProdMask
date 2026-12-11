@@ -82,7 +82,7 @@ func New(version string) *App {
 // FreeCommands returns new copies of the free build's commands, for builds
 // that add their own.
 func FreeCommands() []*Command {
-	return []*Command{scanCommand(), leakCheckCommand(), mcpCommand(), versionCommand()}
+	return []*Command{scanCommand(), leakCheckCommand(), mcpCommand(), evidenceCommand(), versionCommand()}
 }
 
 // reserved words select the usage text and can't name a command.

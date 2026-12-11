@@ -22,6 +22,7 @@ This page describes every section, which ones the starter config holds, and how 
 | `rules`, `keep`, `public` | no | rules by pattern, values to keep, and public fields |
 | `views` | no | views that read other schemas |
 | `rewrite_urls` | no | where a copied site's URLs point |
+| `evidence` | no | where a copy's signed evidence report goes, and the key that signs it |
 
 Pro reads the file strictly:
 
@@ -313,6 +314,30 @@ A `from` matches its URL with either scheme or none (`//shop.example`), written 
 `rewrite_urls` leaves `posts.guid`, key names, numbers and generated values alone. A cell the rewrite doesn't fit is written without it, and the copy warns, naming the column. So it does for an entry that matched nothing, and for a WordPress or Magento copy with no `rewrite_urls`, which still points at production.
 
 In a WordPress network, every site but the main one is renamed `site<N>`, by its `blog_id`, with or without `rewrite_urls`, since a sub-site's address can be a person's name. An entry that names a site's own URL decides where that site goes, and the rest of its addresses go there too. A rename never skips: it reaches `posts.guid` too, and a cell where one can't be written gets the customer default, with a warning naming the column.
+
+## evidence
+
+```yaml
+evidence:
+  dir: evidence                      # where reports go; made if missing
+  key_env: PRODMASK_EVIDENCE_KEY     # or key_file: path to the OpenSSH private key
+  white_label:                       # Agency licences only
+    name: Example Agency
+    logo: brand/logo.png
+```
+
+Pro only; the scan doesn't write it. It makes `prodmask copy` write an evidence report after each copy: a JSON file and an HTML page, each with a signature made with your key. [docs/evidence.md](evidence.md) says how anyone checks one with `prodmask evidence verify` or `ssh-keygen`.
+
+<!-- EVIDENCE-RELEASE: the sentence below is filled in when the Pro release is named -->
+**Which Pro release reads `evidence:` is not yet named.** Pro releases before the evidence report refuse the section as an unknown key, so don't add it to a `prodmask.yml` that an older Pro still reads.
+
+- **`dir`** is the folder reports are written to. It is made if it is missing.
+- **`key_env`** names a variable that holds the signing key: the text of an OpenSSH private key file, or that text in base64 on one line, which suits CI secret stores that flatten line breaks. **`key_file`** is the path to the file instead. Give one of them. The key is an ed25519 key without a passphrase, and one made for reports only: it signs in the namespace `prodmask-evidence`, never as a login.
+- **`white_label`**, for Agency licences only, puts your agency's `name` (plain text, at most 100 characters) and `logo` in place of prodmask's name and mark in the HTML page's header. The facts still say which prodmask Pro version made the copy, and the JSON records the name and the logo's SHA-256. The logo is a PNG or JPEG of at most 256 KB and 1,024 pixels each way, which Pro writes again as a PNG of at most 512 KB. Under a licence of another plan, or one the build doesn't know, the copy gives one warning and writes the standard report.
+
+`dir`, `key_file` and `logo` are read as `keys.key_file` is: a path is read as it is written, so a relative one counts from the folder you run prodmask in, not from the folder `prodmask.yml` is in. As with `keys`, keep the private key out of the repository, in a folder only you can read; on Windows the file takes its folder's permissions.
+
+`evidence` changes no rule, so changing it needs no new plan.
 
 ## Unique values
 
