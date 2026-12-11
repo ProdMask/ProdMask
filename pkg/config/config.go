@@ -40,11 +40,36 @@ type rule struct {
 const leaveToPro = "prodmask Pro chooses the rule here: no rule this short keeps a unique column apart, " +
 	"so Pro picks one and the copy keeps it unique; leave this line commented"
 
+// proDefaults says what prodmask Pro does with the values of keys and paths
+// the starter can't write a rule for, in the notes that stand for them.
+const proDefaults = "replaced in customer rows, kept in published content and settings except for the customer details it finds"
+
 type field struct {
 	rule  *rule
 	name  *rule // rewrites the part of a key's name that holds data
 	paths map[string]*rule
 	rows  []rowRule
+	// Paths reports show under keys that read as records about people,
+	// (key hidden).email: no rule may name them, so a note counts them and
+	// says what they hold.
+	hidden     int
+	hiddenCats []string
+}
+
+// noteOnly reports whether all a field gets in the config is the note on
+// its hidden paths.
+func (fd *field) noteOnly() bool {
+	return fd.hidden > 0 && fd.rule == nil && fd.name == nil && len(fd.paths) == 0 && len(fd.rows) == 0
+}
+
+// anyRules reports whether a field of fields gets more than a note.
+func anyRules(fields map[string]*field) bool {
+	for _, fd := range fields {
+		if !fd.noteOnly() {
+			return true
+		}
+	}
+	return false
 }
 
 // rowRule replaces a field's mask for the rows that match where.
@@ -70,7 +95,7 @@ type tableConf struct {
 // is a comment, so its name line is commented out too and the YAML never
 // holds an empty table.
 func (t *tableConf) commentOnly() bool {
-	return t.action == "" && len(t.columns) == 0 && len(t.keys) == 0
+	return t.action == "" && !anyRules(t.columns) && !anyRules(t.keys)
 }
 
 // better reports whether finding a should decide the mask over b.
@@ -208,6 +233,15 @@ func Write(w io.Writer, res *model.Result) error {
 			fd.rows = append(fd.rows, rowRule{where: f.Where, rule: r})
 			continue
 		}
+		if strings.Contains(f.Path, detect.HiddenKey) {
+			fd.hidden++
+			for _, c := range append([]string{f.Category.Label()}, others[k]...) {
+				if !slices.Contains(fd.hiddenCats, c) {
+					fd.hiddenCats = append(fd.hiddenCats, c)
+				}
+			}
+			continue
+		}
 		if f.Path != "" {
 			fd.paths[f.Path] = r
 			continue
@@ -291,7 +325,9 @@ func Write(w io.Writer, res *model.Result) error {
 		if t.hidden > 0 {
 			pf("%s# %s\n", in, hiddenNote(t))
 		}
-		if len(t.columns) == 0 && len(t.keys) == 0 {
+		if t.commentOnly() {
+			writeFields(b, in, t.columns)
+			writeFields(b, in, t.keys)
 			continue
 		}
 		if len(t.columns) > 0 {
@@ -365,12 +401,10 @@ func hiddenNote(t *tableConf) string {
 		what = "personal data"
 	}
 	note := fmt.Sprintf("%d keys not shown hold: %s; the scan writes no rules for keys it can't show, so prodmask Pro "+
-		"gives their values its defaults: replaced in customer rows, kept in published content and settings except for "+
-		"the customer details it finds (key column %s, value column %s)", t.hidden, what, t.keyCol, t.valCol)
+		"gives their values its defaults: "+proDefaults+" (key column %s, value column %s)", t.hidden, what, t.keyCol, t.valCol)
 	if t.hidden == 1 {
 		note = fmt.Sprintf("1 key not shown holds: %s; the scan writes no rules for keys it can't show, so prodmask Pro "+
-			"gives its values its defaults: replaced in customer rows, kept in published content and settings except for "+
-			"the customer details it finds (key column %s, value column %s)", what, t.keyCol, t.valCol)
+			"gives its values its defaults: "+proDefaults+" (key column %s, value column %s)", what, t.keyCol, t.valCol)
 	}
 	return strings.Join(strings.Fields(note), " ")
 }
@@ -390,7 +424,12 @@ func writeFields(b *bufio.Writer, indent string, fields map[string]*field) {
 	sort.Strings(names)
 	for _, n := range names {
 		fd := fields[n]
-		if len(fd.paths) == 0 && len(fd.rows) == 0 && fd.name == nil {
+		if fd.noteOnly() {
+			// Uncommented, the line names the field and holds nothing.
+			fmt.Fprintf(b, "%s# %s:%s\n", indent, scalar(n), comment(pathNote(fd)))
+			continue
+		}
+		if len(fd.paths) == 0 && len(fd.rows) == 0 && fd.name == nil && fd.hidden == 0 {
 			if fd.rule != nil {
 				writeRule(b, indent, n, fd.rule)
 			}
@@ -438,7 +477,24 @@ func writeFields(b *bufio.Writer, indent string, fields map[string]*field) {
 				fmt.Fprintf(b, "%s  mask: %s%s\n", prefix, scalar(rr.rule.mask), comment(rr.rule.comment))
 			}
 		}
+		if fd.hidden > 0 {
+			fmt.Fprintf(b, "%s  # %s\n", indent, pathNote(fd))
+		}
 	}
+}
+
+// pathNote says what a field's paths under hidden keys hold, that the scan
+// writes no rule for them, since a rule would name the keys, and what
+// prodmask Pro gives their values instead.
+func pathNote(fd *field) string {
+	cats := slices.Sorted(slices.Values(fd.hiddenCats))
+	note := fmt.Sprintf("%d paths under keys that read as records about people hold: %s; the scan writes no rules for them, "+
+		"since a rule would name the keys, so prodmask Pro gives their values its defaults: "+proDefaults, fd.hidden, strings.Join(cats, ", "))
+	if fd.hidden == 1 {
+		note = fmt.Sprintf("1 path under keys that read as records about people holds: %s; the scan writes no rule for it, "+
+			"since a rule would name the keys, so prodmask Pro gives its values its defaults: "+proDefaults, strings.Join(cats, ", "))
+	}
+	return note
 }
 
 func writeRule(b *bufio.Writer, indent, key string, r *rule) {

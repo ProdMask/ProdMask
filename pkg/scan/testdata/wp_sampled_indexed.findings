@@ -10,6 +10,9 @@ wp_comments	comment_author_email				email	high	high	fake_email
 wp_comments	comment_author_url				website	low	medium	null
 wp_comments	comment_content				free_text	medium	medium	redact
 wp_options	option_value	admin_email			email	high	high	fake_email
+wp_options	option_value	fixture_staff_directory	smtp.password		secret	critical	high	null
+wp_options	option_value	fixture_staff_directory	staff.(key hidden).email		email	high	high	fake_email
+wp_options	option_value	fixture_staff_directory	staff.(key hidden).phone		phone	high	high	fake_phone
 wp_options	option_value	logged_in_salt			secret	high	high	null
 wp_options	option_value	secret_key			secret	high	high	null
 wp_options	option_value	um_cache_userdata_*			email	high	high	delete

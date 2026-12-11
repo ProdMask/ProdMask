@@ -329,7 +329,38 @@ func (f *filler) wordpressOptions(people []person, logins []string) {
 			opts = append(opts, []any{fmt.Sprintf("widget_block_%d", i), php(kv{2, kv{"content", "<p>" + g.sentence(6) + "</p>"}, "_multiwidget", 1}), "yes"})
 		}
 	}
+	// Last, so no other option's ID moves.
+	opts = append(opts, []any{StaffDirectoryOption, staffDirectory(f.canary), "no"})
 	f.insert("wp_options", []string{"option_name", "option_value", "autoload"}, opts)
+}
+
+// StaffDirectoryOption is an option a plugin keys by its staff's logins.
+const StaffDirectoryOption = "fixture_staff_directory"
+
+// settingsCut is where a scan cuts a value it reads from a settings table,
+// such as wp_options: pkg/scan's settingsValueLen.
+const settingsCut = 65536
+
+// staffDirectory is StaffDirectoryOption's value: an SMTP password, then a
+// map of three made-up logins, one with a phone, and the canary as a fourth
+// login. The canary's record holds CSS longer than settingsCut between its
+// phone and its email, so a scan reads its phone and never its email: the
+// canary is one of the map's keys, and no output may name it. The keys come
+// before the CSS, so a reply cut at its first 1,000 characters still holds
+// them. The value is built from fixed pieces, so the generator's sequence
+// stays as it was.
+func staffDirectory(canary string) string {
+	const rule = ".staff-card{margin:0 auto;padding:8px}"
+	return php(kv{
+		"smtp", kv{"host", "smtp.fixture-store.test", "port", 587, "password", "Fx" + "smtp-" + "7Kq2" + "wP9z"},
+		"staff", kv{
+			"kzeller", kv{"email", "kzeller@fixture-store.gr"},
+			"mvarga", kv{"email", "mvarga@fixture-store.gr", "phone", "+30 210 555 0143"},
+			"tlindqvist", kv{"email", "tlindqvist@fixture-store.gr"},
+			canary, kv{"phone", "+30 210 555 0187", "custom_css", strings.Repeat(rule, settingsCut/len(rule)+1),
+				"email", canary + "@fixture-store.gr"},
+		},
+	})
 }
 
 // wordpressSettings returns plugin settings that hold personal data or

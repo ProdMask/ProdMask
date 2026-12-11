@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -391,6 +392,68 @@ func TestWriteSuggestionsAndHiddenKeys(t *testing.T) {
 	yml = write(&model.Result{Database: "site", Tables: []model.TableSummary{odd}, Findings: hidden})
 	if !strings.Contains(yml, "(key column field key, value column field_value)\n") {
 		t.Errorf("odd column name:\n%s", yml)
+	}
+}
+
+// TestStarterConfigHiddenNote checks that paths under keys that read as
+// records about people get a note, never a rule: a rule would name them.
+func TestStarterConfigHiddenNote(t *testing.T) {
+	write := func(fs ...model.Finding) string {
+		t.Helper()
+		var b bytes.Buffer
+		if err := Write(&b, &model.Result{Database: "shop", Findings: fs}); err != nil {
+			t.Fatal(err)
+		}
+		yml := b.String()
+		checkTables(t, yml)
+		if strings.Contains(yml, "(key hidden)") {
+			t.Errorf("the config names a hidden key's form:\n%s", yml)
+		}
+		return yml
+	}
+	at := func(table, column, key, path string, c model.Category) model.Finding {
+		return model.Finding{Table: table, Column: column, MetaKey: key, Path: path, Category: c,
+			Severity: model.SeverityHigh, Confidence: model.ConfidenceHigh, Mask: "fake_email"}
+	}
+	note := func(n int, cats string) string {
+		if n == 1 {
+			return "1 path under keys that read as records about people holds: " + cats + "; the scan writes no rule for it, " +
+				"since a rule would name the keys, so prodmask Pro gives its values its defaults: replaced in customer rows, " +
+				"kept in published content and settings except for the customer details it finds"
+		}
+		return fmt.Sprint(n) + " paths under keys that read as records about people hold: " + cats + "; the scan writes " +
+			"no rules for them, since a rule would name the keys, so prodmask Pro gives their values its defaults: " +
+			"replaced in customer rows, kept in published content and settings except for the customer details it finds"
+	}
+
+	// Only hidden paths: the key gets the note on a comment line, and no rule,
+	// beside a key the table keeps live.
+	yml := write(at("wp_options", "option_value", "login_map", "(key hidden).email", model.CatEmail),
+		at("wp_options", "option_value", "login_map", "(key hidden).phone", model.CatPhone),
+		at("wp_options", "option_value", "admin_email", "", model.CatEmail))
+	if !strings.Contains(yml, "\n  wp_options:\n") || !strings.Contains(yml, "\n      admin_email: fake_email") ||
+		!strings.Contains(yml, "\n      # login_map:  # "+note(2, "email address, phone number")+"\n") ||
+		strings.Contains(yml, "\n      login_map:") {
+		t.Errorf("only hidden paths:\n%s", yml)
+	}
+
+	// Both: rules for the shown paths, then the note. Two kinds of data at
+	// one hidden path count as one path.
+	both := at("accounts", "settings", "", "logins.(key hidden).contact", model.CatEmail)
+	other := both
+	other.Category, other.Confidence = model.CatPhone, model.ConfidenceMedium
+	yml = write(at("accounts", "settings", "", "smtp.password", model.CatSecret), both, other)
+	if !strings.Contains(yml, "\n      settings:\n        paths:\n          smtp.password: fake_email  # ") ||
+		!strings.Contains(yml, "\n        # "+note(1, "email address, phone number")+"\n") {
+		t.Errorf("shown and hidden paths:\n%s", yml)
+	}
+
+	// Only notes: the table is a comment, and the config holds no live one.
+	yml = write(at("form_cache", "payload", "", "(key hidden)[].email", model.CatEmail),
+		at("form_cache", "payload", "", "(key hidden).city", model.CatCity))
+	if !strings.Contains(yml, "\ntables:\n  {}  # delete this line when you uncomment a table\n  # form_cache:\n"+
+		"  #   # payload:  # "+note(2, "city, email address")+"\n") {
+		t.Errorf("only notes:\n%s", yml)
 	}
 }
 

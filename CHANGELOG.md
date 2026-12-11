@@ -2,6 +2,10 @@
 
 These are the changes that can change a build's result: findings that appear, go away or change severity. A `--fail-on` gate that passed may fail after an upgrade, or the other way round. Each release's notes on GitHub have the rest.
 
+## v0.18.0
+
+Findings under keys that read as records about people, such as a map keyed by logins, `{"jsmith": {"email": …}, "adoe": {"email": …}}`, show each key as `(key hidden)`, as in `(key hidden).email`, with one finding per path and kind of data, the strongest, so a column can have fewer findings. The starter config writes a note in place of their rules, and `prodmask mcp` replaces those keys in the rows it returns. [docs/config.md](docs/config.md#keys-the-scan-doesnt-show) says which keys hide and which still show. A JSON report saved by v0.17.0 and one saved by this version differ in those paths for the same data, so a script that compares reports across the upgrade sees them change once. The highest severity doesn't change, so neither does a `--fail-on` gate's outcome.
+
 ## v0.17.0
 
 Adds `prodmask scan --dump FILE`, `prodmask leak-check compare --dump FILE` and `prodmask leak-check hash --dump FILE`, a new input: a SQL dump file in place of a database. Findings and severities on a database don't change.

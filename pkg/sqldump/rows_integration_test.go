@@ -116,7 +116,11 @@ func roundTripDatabase(ctx context.Context, t *testing.T, admin *sql.DB, db, ver
 		want[name] = n
 	}
 	v := &roundSink{roundCheck: check}
-	st, err := Read(ctx, strings.NewReader(dump.String()), v, testOpts())
+	// Every value is read whole, so each is compared whole: the WordPress
+	// fixture's staff directory option runs past the default cap.
+	opts := testOpts()
+	opts.MaxChars = 1 << 20
+	st, err := Read(ctx, strings.NewReader(dump.String()), v, opts)
 	if err != nil {
 		t.Fatal(err)
 	}

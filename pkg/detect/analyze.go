@@ -736,8 +736,22 @@ func modeSummary(c *SecretCount) string {
 // judgePaths judges the paths inside a column's or key's JSON or serialized
 // values. A path's name is judged in the context of the table's words
 // (ctx), the words of the column or key holding it (field), and the keys
-// above it, so updraft_ftp's settings.*.pass sees ftp.
+// above it, so updraft_ftp's settings.*.pass sees ftp. Keys that read as
+// records about people then show as HiddenKey, their findings merged one
+// per shown path and kind of data, before the cap.
 func judgePaths(base model.Finding, ctx, field []string, p *Profile) []model.Finding {
+	out := pathFindings(base, ctx, field, p)
+	out = showHidden(out, p)
+	SortFindings(out)
+	if len(out) > maxPathFindings {
+		out = out[:maxPathFindings]
+	}
+	return out
+}
+
+// pathFindings judges each path of a profile, keeping the findings above
+// low confidence, each with its raw path.
+func pathFindings(base model.Finding, ctx, field []string, p *Profile) []model.Finding {
 	var out []model.Finding
 	for _, name := range p.PathNames() {
 		sub := p.Paths[name]
@@ -766,10 +780,6 @@ func judgePaths(base model.Finding, ctx, field []string, p *Profile) []model.Fin
 				out = append(out, f)
 			}
 		}
-	}
-	SortFindings(out)
-	if len(out) > maxPathFindings {
-		out = out[:maxPathFindings]
 	}
 	return out
 }

@@ -27,6 +27,7 @@ The replacement, for each result:
 - **By column.** A result column is tied to its table through the statement's aliases. It then takes the scan's verdict for that column: prodmask samples the table the first time a result touches it, as `prodmask scan` would. A renamed column takes the worst verdict among its table's columns of the same type. A computed column is judged by its label and values.
 - **By key.** In a key/value table such as `wp_usermeta`, each value is judged by the key beside it in the same row. Select the key column with the value column: a value column without its key is withheld.
 - **In text.** Emails, phone numbers with a country or area code, card numbers, IBANs, IP addresses, password hashes, secrets and passwords in URLs are replaced wherever they appear, inside JSON and PHP-serialized values too. Some stay as stored: emails at the domains reserved for examples, published test card numbers, and the loopback and documentation address ranges.
+- **Keys in stored values.** Inside JSON and PHP-serialized values, keys that read as records about people, such as the logins of a map keyed by logins, show as tokens such as `[data_key 3f9a1c2b7d4e]` where the scan's findings show them as `(key hidden)` ([which keys hide](config.md#keys-the-scan-doesnt-show)). Where a finding's path runs through such keys and the value there is a number, the whole value is withheld, since a token can't replace a number.
 - **Withheld.** These show as `[withheld]`: a value over 1 MiB, a value that isn't valid UTF-8, and a structured value prodmask couldn't edit.
 - **SHOW output.** A `DEFINER=` clause shows as `DEFINER=[account]` and a `CONNECTION='…'` string as `CONNECTION='[redacted]'`.
 
@@ -44,6 +45,9 @@ Each result's notes say, by column, how many values were replaced or withheld an
 - Keys of a key/value table that neither the sample nor the name rules flag.
 - A value inside a JSON or serialized value whose nearest key says nothing, such as `{"first_name": {"x": "Ada"}}`: only the nearest key is read.
 - A view's columns whose names and values don't show what they hold.
+- Keys in stored values that read as records about people, at a level that only findings past the scan's first 25 for the column, or for the key in a key/value table, would show as `(key hidden)`. They show as stored.
+- Keys that read as records about people in a column a query renames or computes, such as `JSON_EXTRACT(doc, '$') AS x`, or reads through a view.
+- In a key/value table, a value at a flagged path of its key other than the strongest finding's. It takes a token only where its key's name or its text reads as personal data, so a number or a name there can show.
 - Low-confidence findings, which aren't replaced.
 
 An agent that wants to get around the replacement can. What prodmask holds firmly is read-only: the statement rules, the login check, the server's read-only session and the limits. For no real customer details, use a prodmask Pro copy.

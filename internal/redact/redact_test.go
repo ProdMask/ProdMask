@@ -512,3 +512,165 @@ func TestMetadataBackstop(t *testing.T) {
 		}
 	}
 }
+
+// TestRedactHiddenPaths: where the scan shows keys as (key hidden), a row the
+// mcp returns shows them as tokens, unique in their map, and their leaves are
+// replaced through the shown paths. Labels, the keys a label holds, and PHP
+// integer keys keep their names, keys elsewhere show as stored, a number at a
+// path a finding stands for withholds the whole value, and a Pro copy's reply
+// changes nothing.
+func TestRedactHiddenPaths(t *testing.T) {
+	at := func(table, key, path string, c model.Category, sev model.Severity) model.Finding {
+		column := "doc"
+		if key != "" {
+			column = "meta_value"
+		}
+		return model.Finding{Table: table, Column: column, MetaKey: key, Path: path, Category: c, Severity: sev,
+			Confidence: model.ConfidenceHigh, Matched: 2}
+	}
+	docs := func() *model.Table { return table("docs", "id int", "doc longtext") }
+	meta := func() *model.Table {
+		return table("app_meta", "meta_id int", "meta_key varchar", "meta_value longtext")
+	}
+	doc := func(h *harness, v string) string {
+		out := h.run("SELECT d.doc FROM docs d", []string{"d.doc LONGTEXT"}, []Value{text(v)})
+		s, _ := out.Rows[0][0].(string)
+		return s
+	}
+	option := func(h *harness, key, v string) string {
+		out := h.run("SELECT m.meta_key, m.meta_value FROM app_meta m", []string{"m.meta_key VARCHAR", "m.meta_value LONGTEXT"},
+			[]Value{text(key), text(v)})
+		s, _ := out.Rows[0][1].(string)
+		return s
+	}
+	check := func(t *testing.T, s string, gone, kept []string) {
+		t.Helper()
+		for _, w := range gone {
+			if strings.Contains(s, w) {
+				t.Errorf("%q shows in %s", w, s)
+			}
+		}
+		for _, w := range kept {
+			if !strings.Contains(s, w) {
+				t.Errorf("%q doesn't show in %s", w, s)
+			}
+		}
+	}
+	keyTokens := regexp.MustCompile(`"\[data_key [0-9a-f]{12}\]"`)
+	phpS := func(s string) string { return "s:" + strconv.Itoa(len(s)) + `:"` + s + `";` }
+	email := func(login string) string { return `{"email":"` + login + `@fixture-mail.gr"}` }
+	pair := `"jsmith":` + email("jsmith") + `,"adoe":` + email("adoe")
+	pairWords := []string{"jsmith", "adoe", "fixture-mail"} // what pair holds that must not show
+	level := []model.Finding{at("docs", "", "(key hidden).email", model.CatEmail, model.SeverityHigh)}
+
+	t.Run("a login-keyed map", func(t *testing.T) {
+		v := `{"users":{"jsmith":{"who":"Ada Lovelace","email":"jsmith@fixture-mail.gr"},"adoe":{"who":"Bob Stone"},` +
+			`"zed":{"who":"Cy Twombly","phone":"+30 210 555 0143"}},"settings":{"theme":"dark"}}`
+		h := newHarness(false, []model.Finding{
+			at("docs", "", "users.(key hidden).who", model.CatPersonName, model.SeverityMedium),
+			at("docs", "", "users.(key hidden).email", model.CatEmail, model.SeverityHigh),
+		}, docs())
+		s := doc(h, v)
+		// zed is a key outside the scan's sample: the shown path stands for it too.
+		check(t, s, []string{"Ada", "Bob", "Cy Twombly", "jsmith", "adoe", "zed", "fixture-mail", "555 0143"},
+			[]string{`{"users":{"[data_key `, `"who":"[person_name `, `"settings":{"theme":"dark"}}`})
+		if got := keyTokens.FindAllString(s, -1); len(got) != 3 || got[0] == got[1] || got[1] == got[2] || got[0] == got[2] {
+			t.Errorf("the logins' tokens %q, want three, unique, in %s", got, s)
+		}
+		if s := doc(newHarness(true, nil, docs()), v); s != v {
+			t.Errorf("a Pro copy's reply changed the value: %s", s)
+		}
+	})
+
+	pw := "Pw-" + "fixture-" + "93kq"
+	smtp := `{"smtp":{"password":"` + pw + `"},"users":{` + pair + `}}`
+	password := at("app_meta", "mail_settings", "smtp.password", model.CatSecret, model.SeverityCritical)
+	for _, c := range []struct {
+		name string
+		more []model.Finding
+	}{
+		{"a password beside the map", []model.Finding{at("app_meta", "mail_settings", "users.(key hidden).email", model.CatEmail, model.SeverityHigh)}},
+		{"the level from a family", []model.Finding{at("app_meta", "mail_*", "users.(key hidden).email", model.CatEmail, model.SeverityHigh)}},
+		{"the level from the result's values", nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := newHarness(false, append([]model.Finding{password}, c.more...), meta())
+			check(t, option(h, "mail_settings", smtp), append([]string{pw}, pairWords...),
+				[]string{`{"smtp":{"password":"[secret `, `"users":{"[data_key `})
+		})
+	}
+
+	t.Run("PHP integer keys beside the logins", func(t *testing.T) {
+		v := "a:3:{i:0;" + phpS("head") + phpS("jsmith") + "a:1:{" + phpS("email") + phpS("jsmith@fixture-mail.gr") + "}" +
+			phpS("adoe") + "a:1:{" + phpS("email") + phpS("adoe@fixture-mail.gr") + "}}"
+		check(t, doc(newHarness(false, level, docs()), v), pairWords, []string{`a:3:{i:0;s:4:"head";s:23:"[data_key `})
+	})
+	t.Run("a PHP private property", func(t *testing.T) {
+		v := `O:8:"stdClass":2:{` + phpS("\x00*\x00jsmith") + `O:8:"stdClass":1:{` + phpS("email") + phpS("jsmith@fixture-mail.gr") +
+			"}" + phpS("adoe") + `O:8:"stdClass":1:{` + phpS("email") + phpS("adoe@fixture-mail.gr") + "}}"
+		check(t, doc(newHarness(false, level, docs()), v), pairWords, []string{`O:8:"stdClass":2:{s:23:"[data_key `})
+	})
+	t.Run("an odd-character key", func(t *testing.T) {
+		v := `{` + pair + `,"John Smith":` + email("john") + `}`
+		h := newHarness(false, append(level, at("docs", "", "*.email", model.CatEmail, model.SeverityHigh)), docs())
+		check(t, doc(h, v), append([]string{"John", "Smith"}, pairWords...), []string{`"[data_key `})
+	})
+	t.Run("a label", func(t *testing.T) {
+		v := `{` + pair + `,"billing":` + email("shop") + `}`
+		h := newHarness(false, append(level, at("docs", "", "billing.email", model.CatEmail, model.SeverityHigh)), docs())
+		check(t, doc(h, v), pairWords, []string{`"billing":{"email":"[email `})
+	})
+	t.Run("a label's records", func(t *testing.T) {
+		v := `{"billing":{"acme":` + email("acme") + `},"jsmith":{"iphone":` + email("jsmith") + `},"adoe":{"laptop":` + email("adoe") + `}}`
+		h := newHarness(false, []model.Finding{
+			at("docs", "", "(key hidden).(key hidden).email", model.CatEmail, model.SeverityHigh),
+			at("docs", "", "billing.acme.email", model.CatEmail, model.SeverityHigh),
+		}, docs())
+		check(t, doc(h, v), append([]string{"iphone", "laptop"}, pairWords...), []string{`"billing":{"acme":{"email":"[email `})
+	})
+
+	// A token can't go into a number, so a number at a path a finding stands
+	// for withholds the whole value, as at a flagged raw path. Through a
+	// hidden key the mcp can't tell a key the scan sampled from one it
+	// didn't, so that holds for every key at the level. A key/value row is
+	// read at the path of its key's strongest finding only, where the
+	// option's number sits.
+	field := func(name, login string) string { return `{"` + name + `":"` + login + `@fixture-mail.gr"}` }
+	for _, c := range []struct {
+		name  string
+		found []model.Finding
+		v     string
+	}{
+		{"a number at a sampled key", []model.Finding{at("docs", "", "(key hidden).contact", model.CatEmail, model.SeverityMedium)},
+			`{"jsmith":{"contact":302105550143},"adoe":` + field("contact", "adoe") + `}`},
+		{"a number beside the scalars", []model.Finding{
+			at("docs", "", "(key hidden)", model.CatEmail, model.SeverityMedium),
+			at("docs", "", "(key hidden).email", model.CatEmail, model.SeverityHigh),
+		}, `{"jsmith":"jsmith@fixture-mail.gr","adoe":` + email("adoe") + `,"bob":` + email("bob") + `,"version":2}`},
+		{"a number under a sibling", []model.Finding{at("docs", "", "(key hidden).ref", model.CatEmail, model.SeverityHigh)},
+			`{"jsmith":` + field("ref", "jsmith") + `,"adoe":` + field("ref", "adoe") + `,"counter":{"ref":5}}`},
+		{"a number where a phone can be", []model.Finding{
+			at("docs", "", "(key hidden)", model.CatPhone, model.SeverityMedium),
+			at("docs", "", "(key hidden).phone", model.CatPhone, model.SeverityHigh),
+		}, `{"jsmith":302105550143,"adoe":{"phone":"+30 210 555 0143"},"bob":{"phone":"+30 210 555 0144"}}`},
+		{"a number at a raw path", []model.Finding{at("docs", "", "jsmith.contact", model.CatEmail, model.SeverityMedium)},
+			`{"jsmith":{"contact":302105550143}}`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if s := doc(newHarness(false, c.found, docs()), c.v); s != Withheld {
+				t.Errorf("the number shows in %s", s)
+			}
+		})
+	}
+	t.Run("a number in an option", func(t *testing.T) {
+		h := newHarness(false, []model.Finding{
+			at("app_meta", "contacts", "(key hidden)", model.CatEmail, model.SeverityHigh),
+			at("app_meta", "contacts", "(key hidden)", model.CatPhone, model.SeverityHigh),
+			at("app_meta", "contacts", "(key hidden).email", model.CatEmail, model.SeverityHigh),
+		}, meta())
+		v := `{"jsmith":302105550143,"cara":"cara@fixture-mail.gr","adoe":` + email("adoe") + `,"bob":` + email("bob") + `}`
+		if s := option(h, "contacts", v); s != Withheld {
+			t.Errorf("the number shows in %s", s)
+		}
+	})
+}

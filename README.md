@@ -25,7 +25,7 @@ Find out what a plain copy of your production MySQL or MariaDB database would ca
 
 It knows WordPress and WooCommerce, Magento 2 and Laravel, and works on any MySQL or MariaDB schema. Every change is tested against MySQL 8.4 and MariaDB 11.8. For Magento it handles 2.4, Open Source or Adobe Commerce, with or without a table prefix; its tests use a trimmed 2.4 schema with no prefix, and older releases aren't tested.
 
-Reports name tables, columns, keys and JSON paths, with counts and categories. They never contain the sampled values. Key names can hold data too, such as a user's email address inside a meta key. Those are shown as patterns like `um_email_as_username_*`, one line for all the keys that share the pattern. A key that reads as a plain word, such as a login, is shown as it is ([which keys are hidden](docs/config.md#keys-the-scan-doesnt-show)).
+Reports name tables, columns, keys and JSON paths, with counts and categories. They never contain the sampled values. Key names can hold data too, such as a user's email address inside a meta key. Those are shown as patterns like `um_email_as_username_*`, one line for all the keys that share the pattern. A key that reads as a plain word, such as a login, is shown as it is, unless it sits in a stored value beside other keys that read as records about people, as in a map keyed by logins; then it shows as `(key hidden)` ([which keys are hidden](docs/config.md#keys-the-scan-doesnt-show)).
 
 It runs on your machine and connects only to the database you name. It sends nothing anywhere: no telemetry, no update checks.
 

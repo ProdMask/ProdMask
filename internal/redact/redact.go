@@ -7,6 +7,7 @@
 package redact
 
 import (
+	"cmp"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -16,6 +17,7 @@ import (
 	"fmt"
 	"net/netip"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -153,6 +155,7 @@ type plan struct {
 	withhold string
 	whole    *verdict
 	paths    map[string]model.Category
+	levels   []string // where paths hide keys (detect.HiddenPrefixes)
 	kv       *kvPlan
 	definer  bool
 	words    []string // the table's name words, for profiling
@@ -164,11 +167,47 @@ type kvPlan struct {
 	keyIndex int
 	value    string // the value column's name
 	// byValues are verdicts from the result's own values, by stored key.
-	byValues map[string]model.Finding
+	byValues map[string]*keyed
 	table    *model.Table
 	meta     *preset.MetaTable
-	exact    map[string]model.Finding
+	exact    map[string]*keyed
 	families []model.Finding
+}
+
+// keyed is what a key's findings decide: the strongest of them, and the
+// levels where any of them hides keys. A value whose strongest finding sits
+// outside a hidden level, such as a password beside a map keyed by logins,
+// still hides those keys.
+type keyed struct {
+	best   model.Finding
+	levels []string
+}
+
+// addKeyed records a finding of key in m, which it makes if nil.
+func addKeyed(m map[string]*keyed, key string, f model.Finding) map[string]*keyed {
+	if m == nil {
+		m = map[string]*keyed{}
+	}
+	k, ok := m[key]
+	switch {
+	case !ok:
+		k = &keyed{best: f}
+		m[key] = k
+	case f.Severity > k.best.Severity:
+		k.best = f
+	}
+	k.levels = addLevels(k.levels, detect.HiddenPrefixes(f.Path)...)
+	return m
+}
+
+// addLevels adds the levels to has that it doesn't hold yet.
+func addLevels(has []string, levels ...string) []string {
+	for _, l := range levels {
+		if !slices.Contains(has, l) {
+			has = append(has, l)
+		}
+	}
+	return has
 }
 
 // Result shows a statement's result.
@@ -373,6 +412,9 @@ func (r *Redactor) base(p *plan, t *model.Table, label, alias string, cols []Col
 	}
 	if same {
 		p.whole, p.paths = columnVerdict(tv, col.Name, "")
+		for path := range p.paths {
+			p.levels = addLevels(p.levels, detect.HiddenPrefixes(path)...)
+		}
 		if tv.SampleErr != nil && p.whole != nil {
 			p.whole.why = "by name, as the table couldn't be sampled"
 		}
@@ -409,8 +451,7 @@ func (r *Redactor) kvValue(p *plan, t *model.Table, tv scan.TableVerdict, alias 
 		p.withhold = fmt.Sprintf("withheld (select %s beside %s)", tv.Summary.KeyColumn, tv.Summary.ValueColumn)
 		return
 	}
-	kp := &kvPlan{keyIndex: keyIndex, value: tv.Summary.ValueColumn, table: t, meta: scan.KeyValueTable(t, r.src.Presets),
-		exact: map[string]model.Finding{}}
+	kp := &kvPlan{keyIndex: keyIndex, value: tv.Summary.ValueColumn, table: t, meta: scan.KeyValueTable(t, r.src.Presets)}
 	// The scan reports a key by its shown form (detect.ShowKey of its label),
 	// a family by its pattern, and a key whose name may hold data as
 	// detect.HiddenKey: a row's key is looked up the same way.
@@ -421,8 +462,8 @@ func (r *Redactor) kvValue(p *plan, t *model.Table, tv scan.TableVerdict, alias 
 		}
 		if f.MetaKey != detect.HiddenKey && strings.Contains(f.MetaKey, "*") {
 			kp.families = append(kp.families, f)
-		} else if old, ok := kp.exact[strings.ToLower(f.MetaKey)]; !ok || f.Severity > old.Severity {
-			kp.exact[strings.ToLower(f.MetaKey)] = f
+		} else {
+			kp.exact = addKeyed(kp.exact, strings.ToLower(f.MetaKey), f)
 		}
 	}
 	p.kv = kp
@@ -536,16 +577,16 @@ func (r *Redactor) value(p *plan, v Value, row []Value) (any, string) {
 	case p.whole != nil:
 		return r.Token(string(p.whole.cat), v.Bytes), "replaced (" + string(p.whole.cat) + ", " + p.whole.why + ")"
 	}
-	paths := p.paths
+	paths, levels := p.paths, p.levels
 	if p.kv != nil {
-		if f, ok := r.keyVerdict(p.kv, row[p.kv.keyIndex]); ok {
+		if f, lv, ok := r.keyVerdict(p.kv, row[p.kv.keyIndex]); ok {
 			if f.Path == "" {
 				return r.Token(string(f.Category), v.Bytes), "replaced (" + string(f.Category) + ", by its row's key)"
 			}
-			paths = map[string]model.Category{f.Path: f.Category}
+			paths, levels = map[string]model.Category{f.Path: f.Category}, lv
 		}
 	}
-	out, edited, err := r.text(string(v.Bytes), paths)
+	out, edited, err := r.text(string(v.Bytes), paths, levels)
 	switch {
 	case err != nil:
 		return Withheld, "withheld (a structured value prodmask couldn't edit)"
@@ -584,14 +625,8 @@ func (r *Redactor) profileKeys(kp *kvPlan, col int, rows [][]Value) {
 		}
 		sub := detect.Subject{Table: kp.table.Name, Column: kp.value, MetaKey: key, Name: label, Context: words, Sampled: true}
 		for _, f := range detect.Analyze(sub, prof) {
-			if f.Confidence < model.ConfidenceMedium {
-				continue
-			}
-			if old, ok := kp.byValues[key]; !ok || f.Severity > old.Severity {
-				if kp.byValues == nil {
-					kp.byValues = map[string]model.Finding{}
-				}
-				kp.byValues[key] = f
+			if f.Confidence >= model.ConfidenceMedium {
+				kp.byValues = addKeyed(kp.byValues, key, f)
 			}
 		}
 	}
@@ -599,10 +634,11 @@ func (r *Redactor) profileKeys(kp *kvPlan, col int, rows [][]Value) {
 
 // keyVerdict judges a key/value row by its key: the table's findings for the
 // key, a key family's, the result's own values under the key, then the
-// presets' hint and the key's name.
-func (r *Redactor) keyVerdict(kp *kvPlan, key Value) (model.Finding, bool) {
+// presets' hint and the key's name. It returns the strongest finding, and
+// every level where a finding it read hides keys.
+func (r *Redactor) keyVerdict(kp *kvPlan, key Value) (model.Finding, []string, bool) {
 	if key.Null || key.Withheld > 0 || !utf8.Valid(key.Bytes) {
-		return model.Finding{}, false
+		return model.Finding{}, nil, false
 	}
 	k := string(key.Bytes)
 	label := k
@@ -625,25 +661,27 @@ func (r *Redactor) keyVerdict(kp *kvPlan, key Value) (model.Finding, bool) {
 	// The table's verdict and the result's own values each count; a verdict
 	// on the whole value beats one on a path inside it, then severity.
 	var best *model.Finding
-	consider := func(f model.Finding) {
+	var levels []string
+	consider := func(f model.Finding, lv []string) {
+		levels = addLevels(levels, lv...)
 		if best == nil || (f.Path == "") != (best.Path == "") && f.Path == "" ||
 			(f.Path == "") == (best.Path == "") && f.Severity > best.Severity {
 			best = &f
 		}
 	}
-	if f, ok := kp.exact[strings.ToLower(shown)]; ok {
-		consider(f)
+	if e, ok := kp.exact[strings.ToLower(shown)]; ok {
+		consider(e.best, e.levels)
 	}
 	for _, f := range kp.families {
 		if globMatch(strings.ToLower(f.MetaKey), strings.ToLower(label)) {
-			consider(f)
+			consider(f, detect.HiddenPrefixes(f.Path))
 		}
 	}
-	if f, ok := kp.byValues[k]; ok {
-		consider(f)
+	if e, ok := kp.byValues[k]; ok {
+		consider(e.best, e.levels)
 	}
 	if best != nil {
-		return *best, true
+		return *best, levels, true
 	}
 	sub := detect.Subject{Table: kp.table.Name, Column: kp.value, MetaKey: k, Name: label,
 		Context: detect.Tokens(kp.table.Name), Hint: hint}
@@ -654,9 +692,9 @@ func (r *Redactor) keyVerdict(kp *kvPlan, key Value) (model.Finding, bool) {
 		}
 	}
 	if w == nil {
-		return model.Finding{}, false
+		return model.Finding{}, nil, false
 	}
-	return *w, true
+	return *w, nil, true
 }
 
 // globMatch matches a key against a family's pattern, where * stands for
@@ -681,22 +719,23 @@ func globMatch(pattern, s string) bool {
 }
 
 // text shows a text value: accounts in SHOW output, then a JSON or PHP-
-// serialized value edited leaf by leaf, or spans in plain text. An error
+// serialized value edited leaf by leaf, or spans in plain text. paths are
+// the flagged paths as the findings show them, and levels where they hide
+// keys: there a key shows as a token, as a key that is data does. An error
 // means the value is withheld.
-func (r *Redactor) text(s string, paths map[string]model.Category) (string, bool, error) {
+func (r *Redactor) text(s string, paths map[string]model.Category, levels []string) (string, bool, error) {
 	s0 := s
 	s = accounts(s)
 	out, edited, err := detect.EditStructured(s, func(l detect.Leaf) (string, bool) {
-		path := detect.JoinPath(l.Path)
 		switch l.Kind {
 		case detect.LeafKey:
-			if l.DataKey && !r.copy {
+			if !r.copy && (l.DataKey || detect.HiddenInRows(l.Segment) && atLevel(levels, l.Path)) {
 				return r.Token(r.keyKind(l.Key), []byte(l.Key)), true
 			}
 		case detect.LeafString, detect.LeafNumber:
 			// A number can't hold a token: its edit fails, and the whole
 			// value is withheld.
-			if cat, ok := paths[path]; ok {
+			if cat, ok := pathCategory(paths, l.Path); ok {
 				return r.Token(string(cat), []byte(l.Value)), true
 			}
 			if key := lastKey(l.Path); !r.copy && key != "" {
@@ -720,6 +759,35 @@ func (r *Redactor) text(s string, paths map[string]model.Category) (string, bool
 		return t, t != s0, nil
 	}
 	return "", false, err
+}
+
+// pathCategory is the category of the flagged path that stands for a leaf's
+// raw path (detect.MatchShown). Where more than one path does, the one with
+// the fewest hidden keys wins, then the first in order, so the choice never
+// rests on a map's order.
+//
+// A path through a hidden key also stands for the keys at its level that
+// held no finding, such as a version beside the logins. The mcp can't tell
+// those from the keys the scan sampled, so a number there takes a token as
+// well, and the whole value is withheld.
+func pathCategory(paths map[string]model.Category, raw []string) (model.Category, bool) {
+	hit, ok := "", false
+	for p := range paths {
+		if !detect.MatchShown(p, raw) {
+			continue
+		}
+		if !ok || cmp.Or(cmp.Compare(strings.Count(p, detect.HiddenKey), strings.Count(hit, detect.HiddenKey)),
+			strings.Compare(p, hit)) < 0 {
+			hit, ok = p, true
+		}
+	}
+	return paths[hit], ok
+}
+
+// atLevel reports whether a key sits at one of the levels: whether the raw
+// path of the map that holds it matches one.
+func atLevel(levels []string, holder []string) bool {
+	return slices.ContainsFunc(levels, func(l string) bool { return detect.MatchShown(l, holder) })
 }
 
 // lastKey is the name a leaf sits under: its path's last segment that is a

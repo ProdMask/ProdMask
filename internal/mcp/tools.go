@@ -37,6 +37,11 @@ var notCaught = []string{
 	"a view's columns whose names and values don't show what they hold",
 	"low-confidence findings, which aren't replaced",
 	"a value inside JSON or serialized text whose nearest key says nothing, though a key above it does: only the nearest key is read",
+	"keys inside JSON or serialized text that read as records about people, such as logins, at a level that only findings past " +
+		"the scan's first 25 for the column, or for the key in a key/value table, would show",
+	"keys that read as records about people in a column a query renames or computes, or reads through a view",
+	"in a key/value table, a value at a flagged path of its key other than the strongest finding's, unless its key's name or " +
+		"its text reads as personal data",
 	"an agent that sets out to get around the replacement",
 }
 
