@@ -3,11 +3,14 @@ package dbconn
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"regexp"
 	"sort"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/go-sql-driver/mysql"
 )
 
 // helpFunctionCategories are the server help categories whose topics are
@@ -84,12 +87,26 @@ func helpTopicName(topic string) string {
 	return t
 }
 
+// hasFunction reports whether the server has a function of that name, by
+// preparing a call to it, which runs nothing. The help tables can't say:
+// MariaDB 11.8.10's describe functions 11.8 lacks, such as TRUNC. Those
+// mustn't go on the list, since an agent's call would reach a loadable or
+// stored function of that name.
+func hasFunction(ctx context.Context, db *sql.DB, name string) bool {
+	stmt, err := db.PrepareContext(ctx, "SELECT "+name+"()")
+	if err == nil {
+		stmt.Close()
+	}
+	var my *mysql.MySQLError
+	return !errors.As(err, &my) || my.Number != 1305 // ER_SP_DOES_NOT_EXIST
+}
+
 // TestAgentFunctionsCoverServer checks agent_functions.go against the
 // server it runs on, as its root user: the help tables, and on MariaDB its
-// registry of functions, aren't empty; every function in them is on the
-// list for this flavour; and no name the list allows is a loadable function
-// here. A new server version that adds a function fails it, so the function
-// is classified before an agent can call it.
+// registry of functions, aren't empty; every function in them that the
+// server has is on the list for this flavour; and no name the list allows
+// is a loadable function here. A new server version that adds a function
+// fails it, so the function is classified before an agent can call it.
 func TestAgentFunctionsCoverServer(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
@@ -159,7 +176,11 @@ func TestAgentFunctionsCoverServer(t *testing.T) {
 	rows.Close()
 	var missing []string
 	for n := range names {
-		if f, ok := agentFuncs[n]; !ok || f.flavors&bit == 0 {
+		f, ok := agentFuncs[n]
+		listed := ok && f.flavors&bit != 0
+		// The rules let a word of parenKeywords, such as RLIKE, stand before
+		// '(' without asking the list.
+		if !listed && !parenKeywords[n] && hasFunction(ctx, admin, n) {
 			missing = append(missing, n)
 		}
 	}
