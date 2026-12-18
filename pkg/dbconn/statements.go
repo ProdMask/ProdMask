@@ -3,6 +3,7 @@ package dbconn
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 )
 
@@ -359,6 +360,11 @@ func hasControlByte(s string) bool {
 // server runs what they hold, and so is a string holding a backslash: where
 // such a string ends depends on the session's sql_mode. So is a control
 // character anywhere outside a string or quoted name, comments included.
+//
+// A number with a word right after it, such as 1.5x, is refused too: the
+// servers end a number by rules of their own and read the word apart, where
+// these tokens would hide it. So is a backslash outside strings, quoted names
+// and comments: some servers read \N as NULL, and what follows it as a word.
 func statementTokens(q string) ([]stmtToken, error) {
 	var out []stmtToken
 	last := -1
@@ -367,11 +373,34 @@ func statementTokens(q string) ([]stmtToken, error) {
 		last = end
 		out = append(out, t)
 	}
+	// number is numberEnd's last answer, where a decimal or exponent number
+	// ends. name is right after the last dot that follows a word, where a name
+	// may start.
+	number, name := -1, -1
 	for i := 0; i < len(q); {
 		c := q[i]
+		// prev is the token that ends right here, if one does.
+		var prev stmtToken
+		if i == last {
+			prev = out[len(out)-1]
+		}
+		switch {
+		case c == '.' && prev.kind == tokWord && i != number && !bitLiteral.MatchString(prev.raw):
+			// A name ends right at this dot, so a word right after it is a
+			// name too, digits first or not, as in shop.2024_sales. The dot
+			// inside 1.5 comes here as well, its number read whole before.
+			name = i + 1
+		case digitAt(q, i) && i != name, c == '.' && digitAt(q, i+1):
+			number = numberEnd(q, i)
+			if number > i && number < len(q) && wordByte(q[number]) {
+				return nil, refuseStatement("a number with a word right after it; put a space between them, or backticks around a name that starts with a digit")
+			}
+		}
 		switch {
 		case controlByte(c):
 			return nil, refuseStatement("a control character outside a string or quoted name")
+		case c == '\\':
+			return nil, refuseStatement(`a backslash outside a string; write NULL for \N, and leave out \G`)
 		case c <= ' ':
 			i++
 		case c == '#', c == '-' && strings.HasPrefix(q[i:], "--") && (i+2 == len(q) || q[i+2] <= ' '):
@@ -437,4 +466,42 @@ func statementTokens(q string) ([]stmtToken, error) {
 
 func wordByte(c byte) bool {
 	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '$' || c >= 0x80
+}
+
+func digitAt(q string, i int) bool { return i < len(q) && q[i] >= '0' && q[i] <= '9' }
+
+// bitLiteral matches a word that is a whole hexadecimal or binary literal,
+// and so a number. With X or B in upper case the servers read a name.
+var bitLiteral = regexp.MustCompile(`^0(?:x[0-9A-Fa-f]+|b[01]+)$`)
+
+// numberEnd returns where MySQL and MariaDB end the decimal or exponent
+// number at q[i:], such as 1.5, .5 or 1e+5, and i where there is none: at a
+// whole number, or a name such as 2024_sales, 1e or 0x1z. An e with no digit
+// after it, as in 1.e, is left out, so that it's refused as a word: the
+// servers don't agree on how to read it.
+func numberEnd(q string, i int) int {
+	digits := func(j int) int {
+		for digitAt(q, j) {
+			j++
+		}
+		return j
+	}
+	end := digits(i)
+	decimal := end < len(q) && q[end] == '.'
+	if decimal {
+		end = digits(end + 1)
+	}
+	if end < len(q) && (q[end] == 'e' || q[end] == 'E') {
+		exponent := end + 1
+		if exponent < len(q) && (q[exponent] == '+' || q[exponent] == '-') {
+			exponent++
+		}
+		if digitAt(q, exponent) {
+			return digits(exponent)
+		}
+	}
+	if decimal {
+		return end
+	}
+	return i
 }

@@ -100,6 +100,8 @@ prodmask mcp --copy --dsn 'mysql://agent@127.0.0.1:3306/shop_copy'
 
 `--copy` checks the marker as Pro does. It needs one row, a run id of Pro's shape, a complete copy, a stable or per-run masking key, and Pro's comment on the table. Anything else is refused: no marker, a copy that isn't complete, a copy made with no masking, or a marker of another shape. A masking mode added by a later Pro reads as no marker until this build knows it.
 
+A checked copy is served whatever its login can do: one that can write, or use `FILE`, isn't refused there. Give the copy, too, a login that can only read, such as `agent`.
+
 With `--copy`, values show as the copy holds them. That includes any column the copy's config kept unmasked, and anything Pro didn't recognise.
 
 The marker is what the copy wrote. It isn't a check of the rows. Pro's `verify` checks the rows. A database refreshed from a plain dump after the copy keeps its old marker, so refresh a copy only with prodmask.
