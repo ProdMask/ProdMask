@@ -47,6 +47,15 @@ func TestStatementAliases(t *testing.T) {
 		{"SELECT o.note FROM t USE INDEX FOR ORDER BY (i) JOIN orders o WHERE EXISTS (SELECT 1 FROM customers o)",
 			map[string]string{"t": "t", "o": "customers"}, []string{"o"}, []string{"t", "orders", "customers"}},
 		{"SELECT d.a FROM ((SELECT 1 AS a) UNION (SELECT 2)) AS d", map[string]string{"d": ""}, nil, nil},
+		// A parenthesised join that starts with a derived table, and one
+		// named like a table read elsewhere.
+		{"SELECT o.note FROM ((SELECT id FROM customers) c JOIN orders o ON o.c = c.id) LEFT JOIN t ON 1=1",
+			map[string]string{"customers": "customers", "c": "", "o": "orders", "t": "t"}, nil, []string{"customers", "orders", "t"}},
+		{"SELECT x.a FROM (((SELECT 1 AS a) x JOIN orders) JOIN customers)",
+			map[string]string{"x": "", "orders": "orders", "customers": "customers"}, nil, []string{"orders", "customers"}},
+		{"SELECT orders.note FROM ((SELECT note FROM customers) orders CROSS JOIN t) WHERE EXISTS (SELECT 1 FROM shop.orders)",
+			map[string]string{"customers": "customers", "orders": "orders", "t": "t"}, []string{"orders"}, []string{"customers", "t", "orders"}},
+		{"SELECT o.note FROM {abs (SELECT note FROM orders) o}", map[string]string{"orders": "orders", "o": ""}, nil, []string{"orders"}},
 		{"TABLE customers", map[string]string{"customers": "customers"}, nil, []string{"customers"}},
 		// FROM between a function's arguments reads no table; a subquery
 		// inside one has its own.
@@ -75,6 +84,86 @@ func TestStatementAliases(t *testing.T) {
 		slices.Sort(twice)
 		if !reflect.DeepEqual(got.Tables, c.tables) || !slices.Equal(twice, c.twice) || !slices.Equal(got.Read, c.read) {
 			t.Errorf("%s:\n got %v, twice %v, read %v\nwant %v, twice %v, read %v", c.q, got.Tables, twice, got.Read, c.tables, c.twice, c.read)
+		}
+	}
+}
+
+// TestStatementAliasesRead: Read holds only real tables. An
+// information_schema table ties to "", with an alias or without one, and
+// stays a qualifier; DUAL by itself and NTH_VALUE's FROM FIRST name no
+// table.
+func TestStatementAliasesRead(t *testing.T) {
+	cases := []struct {
+		q      string
+		tables map[string]string
+		read   []string
+	}{
+		{"SELECT t.TABLE_NAME FROM information_schema.TABLES t", map[string]string{"t": ""}, nil},
+		{"SELECT TABLES.TABLE_NAME FROM information_schema.TABLES", map[string]string{"tables": ""}, nil},
+		{"SELECT c.COLUMN_NAME, o.id FROM INFORMATION_SCHEMA.COLUMNS AS c JOIN orders o ON 1=1",
+			map[string]string{"c": "", "o": "orders"}, []string{"orders"}},
+		// A table of the session's named like an information_schema one is
+		// still read.
+		{"SELECT s.a FROM information_schema.STATISTICS x JOIN statistics s ON 1=1",
+			map[string]string{"x": "", "s": "statistics"}, []string{"statistics"}},
+		{"SELECT 1 FROM DUAL", map[string]string{}, nil},
+		{"SELECT 1 FROM dual WHERE 1 = 1", map[string]string{}, nil},
+		{"SELECT (SELECT COUNT(*) FROM a) AS x FROM DUAL", map[string]string{"a": "a"}, []string{"a"}},
+		{"SELECT 1 FROM `dual`", map[string]string{"dual": "dual"}, []string{"dual"}},
+		{"SELECT 1 FROM shop.DUAL", map[string]string{"dual": "DUAL"}, []string{"DUAL"}},
+		{"SELECT NTH_VALUE(o.total, 2) FROM FIRST OVER (ORDER BY o.id) AS n, o.id FROM orders o",
+			map[string]string{"o": "orders"}, []string{"orders"}},
+		{"SELECT NTH_VALUE(total, 2) FROM LAST IGNORE NULLS OVER w, id FROM orders WINDOW w AS (ORDER BY id)",
+			map[string]string{"orders": "orders"}, []string{"orders"}},
+		{"SELECT NTH_VALUE(total, 2) FROM FIRST RESPECT NULLS OVER (ORDER BY id) FROM orders",
+			map[string]string{"orders": "orders"}, []string{"orders"}},
+		{"SELECT f.a FROM first f, last", map[string]string{"f": "first", "last": "last"}, []string{"first", "last"}},
+		// A number's dot makes no name of the word after it, nor does an @
+		// alone, which MySQL takes for a variable.
+		{"SELECT 1. FROM orders o", map[string]string{"o": "orders"}, []string{"orders"}},
+		// A dot that ends a user variable's name, or a dot and a space,
+		// leave the next word a keyword: the servers look it up again.
+		{"SELECT @a. FROM orders o", map[string]string{"o": "orders"}, []string{"orders"}},
+		{"SELECT @a.b. /* c */ FROM orders o", map[string]string{"o": "orders"}, []string{"orders"}},
+		// MariaDB and MySQL 5.7 reserve no WINDOW, and MySQL 5.7 no
+		// INTERSECT or EXCEPT: there a column may have the name.
+		{"SELECT o.id FROM orders o JOIN customers c ON window = 1 JOIN wp_usermeta m ON m.user_id = c.id",
+			map[string]string{"o": "orders", "c": "customers", "m": "wp_usermeta"}, []string{"orders", "customers", "wp_usermeta"}},
+		{"SELECT o.id FROM orders o JOIN customers c ON intersect = 1 JOIN wp_usermeta m ON 1=1",
+			map[string]string{"o": "orders", "c": "customers", "m": "wp_usermeta"}, []string{"orders", "customers", "wp_usermeta"}},
+		{"SELECT o.id FROM orders o, customers c WHERE except = 1 OR o.id IN (SELECT m.user_id FROM wp_usermeta m)",
+			map[string]string{"o": "orders", "c": "customers", "m": "wp_usermeta"}, []string{"orders", "customers", "wp_usermeta"}},
+		// Where they start their clauses, they still end the list.
+		{"SELECT o.id FROM orders o WINDOW w AS (ORDER BY o.id), customers c", map[string]string{"o": "orders"}, []string{"orders"}},
+		{"SELECT o.id FROM orders o INTERSECT ALL SELECT c.id FROM customers c",
+			map[string]string{"o": "orders", "c": "customers"}, []string{"orders", "customers"}},
+		{"SELECT @ FROM orders o", map[string]string{"o": "orders"}, []string{"orders"}},
+	}
+	// A column or a variable named like a keyword starts and ends nothing.
+	for _, w := range clauseWords {
+		for q, read := range map[string][]string{
+			"SELECT m." + w + " AS a, COUNT(*) AS n FROM mails m WHERE m.id > @" + w + " AND m.id < 9 GROUP BY m." + w + ", m.id": {"mails"},
+			"SELECT c.id FROM mails m JOIN notes n ON m." + w + " = n." + w + " AND n.id > @" + w + " JOIN customers c ON 1=1":    {"mails", "notes", "customers"},
+		} {
+			if got := StatementAliases(q); !slices.Equal(got.Read, read) || len(got.Tables) != len(read) {
+				t.Errorf("%s:\n got %v, read %v", q, got.Tables, got.Read)
+			}
+		}
+	}
+	for _, c := range cases {
+		got := StatementAliases(c.q)
+		if !reflect.DeepEqual(got.Tables, c.tables) || !slices.Equal(got.Read, c.read) {
+			t.Errorf("%s:\n got %v, read %v\nwant %v, read %v", c.q, got.Tables, got.Read, c.tables, c.read)
+		}
+	}
+	for _, q := range []string{
+		"SELECT TABLES.TABLE_NAME FROM information_schema.TABLES",
+		"SELECT t.TABLE_NAME FROM information_schema.TABLES t",
+		"SELECT 1 FROM DUAL",
+		"SELECT NTH_VALUE(o.total, 2) FROM FIRST OVER (ORDER BY o.id) AS n FROM orders o",
+	} {
+		if err := CheckAgentStatement(q, testScope("mysql")); err != nil {
+			t.Errorf("%s: %v", q, err)
 		}
 	}
 }

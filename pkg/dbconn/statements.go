@@ -313,7 +313,7 @@ func skipGroup(toks []stmtToken, i int) int {
 // Statement token kinds.
 const (
 	tokWord   = iota + 1 // a keyword or bare name, upper-cased
-	tokQuoted            // a string in single quotes, whose text is dropped, or text in backticks or double quotes, upper-cased
+	tokQuoted            // a string in single quotes, whose text is in value, or text in backticks or double quotes, upper-cased
 	tokPunct             // one punctuation character
 )
 
@@ -324,6 +324,12 @@ type stmtToken struct {
 	// name's doubled quotes made one; str marks a string in single quotes.
 	raw string
 	str bool
+	// value is a string's own text, with a doubled quote as one, and double
+	// marks a name in double quotes.
+	value  string
+	double bool
+	// start and end are where the token stands in the statement.
+	start, end int
 	// glued marks a token that starts where the one before it ends, with
 	// no space or comment between: the servers read a word glued to a dot
 	// as a qualifier, and a dot after a space with a digit glued to it as
@@ -369,7 +375,7 @@ func statementTokens(q string) ([]stmtToken, error) {
 	var out []stmtToken
 	last := -1
 	add := func(t stmtToken, start, end int) {
-		t.glued = start == last
+		t.glued, t.start, t.end = start == last, start, end
 		last = end
 		out = append(out, t)
 	}
@@ -441,11 +447,13 @@ func statementTokens(q string) ([]stmtToken, error) {
 			if j >= len(q) {
 				return nil, refuseStatement("an unterminated string or name")
 			}
-			t := stmtToken{kind: tokQuoted, str: c == '\''}
-			if c != '\'' {
-				// A quoted name keeps its text, with a doubled quote as one.
-				t.raw = strings.ReplaceAll(q[i+1:j], string([]byte{c, c}), string(c))
-				t.text = strings.ToUpper(t.raw)
+			t := stmtToken{kind: tokQuoted, str: c == '\'', double: c == '"'}
+			// The text between the quotes, with a doubled quote as one.
+			text := strings.ReplaceAll(q[i+1:j], string([]byte{c, c}), string(c))
+			if t.str {
+				t.value = text
+			} else {
+				t.raw, t.text = text, strings.ToUpper(text)
 			}
 			add(t, i, j+1)
 			i = j + 1

@@ -302,16 +302,32 @@ func (s *Server) check(ctx context.Context, c *connection) {
 	if c.refusal != "" || c.schema != nil {
 		return
 	}
-	schema, err := introspect.Load(ctx, c.tools.DB, c.database)
-	if err != nil {
-		c.refusal = "prodmask couldn't read the database's tables (" + dbconn.ErrorText(err) + "); try again"
-		return
+	if err := s.readSchema(ctx, c); err != nil {
+		c.refusal = err.Error()
 	}
-	c.schema = schema
-	c.presets = preset.Detect(ctx, c.tools.DB, schema, "auto", s.opts.Timeout)
-	c.functions = readNames(ctx, c.tools, "SELECT ROUTINE_NAME FROM information_schema.ROUTINES "+
-		"WHERE ROUTINE_SCHEMA = ? AND ROUTINE_TYPE = 'FUNCTION'", c.database)
-	c.databases = readNames(ctx, c.tools, schemataQuery)
+}
+
+// readSchema reads the schema, the presets, the stored functions and the
+// list of databases, and drops the tables' verdicts. When Load fails, or the
+// call's context has ended by the last read, it changes nothing and returns
+// the words to show: preset.Detect returns no error, so a read cut short
+// would leave the presets empty.
+func (s *Server) readSchema(ctx context.Context, c *connection) error {
+	schema, err := introspect.Load(ctx, c.tools.DB, c.database)
+	var presets *preset.Result
+	var functions, databases []string
+	if err == nil {
+		presets = preset.Detect(ctx, c.tools.DB, schema, "auto", s.opts.Timeout)
+		functions = readNames(ctx, c.tools, "SELECT ROUTINE_NAME FROM information_schema.ROUTINES "+
+			"WHERE ROUTINE_SCHEMA = ? AND ROUTINE_TYPE = 'FUNCTION'", c.database)
+		databases = readNames(ctx, c.tools, schemataQuery)
+		err = ctx.Err()
+	}
+	if err != nil {
+		return refusalError("prodmask couldn't read the database's tables (" + dbconn.ErrorText(err) + "); try again")
+	}
+	c.schema, c.presets, c.functions, c.databases, c.verdicts = schema, presets, functions, databases, nil
+	return nil
 }
 
 // SystemSchema reports the server's own schemas, which prodmask mcp never

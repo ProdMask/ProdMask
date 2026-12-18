@@ -20,6 +20,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/ProdMask/ProdMask/pkg/dbconn"
@@ -271,11 +272,16 @@ func (r *Redactor) Result(ctx context.Context, statement string, cols []Column, 
 // sample failed.
 func (r *Redactor) plans(ctx context.Context, statement string, cols []Column, rows [][]Value) ([]*plan, []string) {
 	aliases := dbconn.StatementAliases(statement)
-	show := dbconn.LeadingWord(statement) == "SHOW"
+	lead := dbconn.LeadingWord(statement)
+	show := lead == "SHOW"
 	// A SHOW's or information_schema's result is metadata: names and
 	// comments, which list_tables and describe_table show too. Only the
 	// span finders and the account rules apply to it.
 	meta := show || aliases.InformationSchemaOnly && !r.namesTable(aliases.Names)
+	// EXPLAIN's and DESCRIBE's rows describe a plan or a table: they hold
+	// none of the values the statement reads.
+	describes := lead == "EXPLAIN" || lead == "DESCRIBE" || lead == "DESC"
+	unread := !describes && r.readsUnread(aliases)
 	judged := map[string]scan.TableVerdict{}
 	var unsampled []string
 	judge := func(t *model.Table) scan.TableVerdict {
@@ -289,12 +295,19 @@ func (r *Redactor) plans(ctx context.Context, statement string, cols []Column, r
 		}
 		return v
 	}
+	keyValues := sync.OnceValue(func() []model.TableSummary { return r.keyValueTables(aliases.Names, judge) })
 	plans := make([]*plan, len(cols))
 	for i, c := range cols {
 		p := &plan{class: typeClass(c.Type)}
 		plans[i] = p
+		// The driver gives a table's alias, a dot and a label as one string,
+		// as it gives a label that holds a dot. A whole name the statement
+		// writes in quotes is one, unless an alias stands before its dot:
+		// then it can't be told which it is.
 		alias, label, dotted := strings.Cut(c.Name, ".")
-		if !dotted {
+		whole := aliases.DottedLabels[strings.ToLower(c.Name)]
+		_, aliased := aliases.Tables[strings.ToLower(alias)]
+		if !dotted || whole && !aliased {
 			alias, label = "", c.Name
 		}
 		p.col = ShownColumn{Label: report.Clean(label), Table: report.Clean(alias), Type: c.Type}
@@ -305,15 +318,28 @@ func (r *Redactor) plans(ctx context.Context, statement string, cols []Column, r
 		if r.copy || p.binary || p.definer || meta {
 			continue
 		}
+		if whole && aliased {
+			p.withhold = "withheld (its name can't be told from a table's column; give it a label without a dot)"
+			continue
+		}
 		t := r.tied(aliases, alias, label)
 		switch {
+		case unread && (t == nil || len(t.Columns) == 0):
+			p.withhold = "withheld (the statement reads a table prodmask couldn't read as it is now; try again)"
 		case t == nil:
 			r.computed(p, label, aliases, judge)
 		case t.IsView():
 			p.table, p.words = t.Name, detect.Tokens(t.Name)
 			p.whole = byName(t.Name, label, p.class, "a view's column: judged by its name and values")
 		default:
-			r.base(p, t, label, alias, cols, judge(t))
+			r.base(p, t, label, alias, aliases, cols, judge(t))
+		}
+		// The driver names an expression by its text, so one that starts with
+		// a table's column, such as p.title || meta_value, reads as a column
+		// of that table. It's followed as a computed one is.
+		traced := t == nil || t.Column(label) == nil && !plainLabel.MatchString(label)
+		if traced && p.whole == nil && p.withhold == "" && p.class == "string" && !describes {
+			p.withhold = r.fromKeyValue(c.Name, aliases, keyValues())
 		}
 	}
 	if r.copy || meta {
@@ -363,12 +389,32 @@ func (r *Redactor) namesTable(names map[string]bool) bool {
 	return false
 }
 
+// sequenceTable is the name of a table MariaDB's sequence engine makes as a
+// statement reads it.
+var sequenceTable = regexp.MustCompile(`^seq_[0-9]+_to_[0-9]+(_step_[0-9]+)?$`)
+
+// readsUnread reports whether the statement reads a table whose columns the
+// schema doesn't know: one it doesn't hold, such as a table dropped right
+// after the statement read it, or a base table it holds without columns. A
+// CTE and a sequence table aren't the schema's to hold. A base table without
+// columns counts under a CTE's name too, since the CTE may read it.
+func (r *Redactor) readsUnread(al dbconn.Aliases) bool {
+	return slices.ContainsFunc(al.Read, func(name string) bool {
+		if t := r.table(name); t != nil {
+			return t.IsData() && len(t.Columns) == 0
+		}
+		key := strings.ToLower(name)
+		return !al.CTEs[key] && !sequenceTable.MatchString(key)
+	})
+}
+
 // tied returns the base table or view a column's alias names, or nil when
 // the column can't be placed: no alias, one defined twice, a label with
-// another dot, a derived table or CTE, or a name the schema doesn't hold.
+// another dot that the statement doesn't write in quotes, a derived table or
+// CTE, or a name the schema doesn't hold.
 func (r *Redactor) tied(al dbconn.Aliases, alias, label string) *model.Table {
 	key := strings.ToLower(alias)
-	if alias == "" || strings.Contains(label, ".") || al.Twice[key] {
+	if alias == "" || al.Twice[key] || strings.Contains(label, ".") && !al.DottedLabels[strings.ToLower(label)] {
 		return nil
 	}
 	name, ok := al.Tables[key]
@@ -394,7 +440,7 @@ func (r *Redactor) table(name string) *model.Table {
 // base plans a column of a base table: its own verdict when the label is one
 // of the table's columns of the same type class, else the worst verdict
 // among its columns of that class, as a rename.
-func (r *Redactor) base(p *plan, t *model.Table, label, alias string, cols []Column, tv scan.TableVerdict) {
+func (r *Redactor) base(p *plan, t *model.Table, label, alias string, al dbconn.Aliases, cols []Column, tv scan.TableVerdict) {
 	p.table, p.words = t.Name, detect.Tokens(t.Name)
 	col := t.Column(label)
 	same := col != nil && typeClass(col.DataType) == p.class
@@ -402,9 +448,9 @@ func (r *Redactor) base(p *plan, t *model.Table, label, alias string, cols []Col
 		valueCol := t.Column(tv.Summary.ValueColumn)
 		switch {
 		case same && valueCol != nil && col == valueCol:
-			r.kvValue(p, t, tv, alias, cols)
+			r.kvValue(p, t, tv, alias, al, cols)
 			return
-		case !same && p.class == "string":
+		case p.class == "string" && (!same || renamed(t, col.Name, al)):
 			p.withhold = fmt.Sprintf("withheld (renamed: a key/value table's text column; select %s and %s by their own names)",
 				tv.Summary.KeyColumn, tv.Summary.ValueColumn)
 			return
@@ -432,14 +478,27 @@ func (r *Redactor) base(p *plan, t *model.Table, label, alias string, cols []Col
 	p.whole = w
 }
 
+// renamed reports whether the statement gives a column's name to another
+// column of its table, as in m.meta_value AS meta_key: a result column of
+// that name may be either.
+func renamed(t *model.Table, column string, al dbconn.Aliases) bool {
+	from := al.Renames(column)
+	return slices.ContainsFunc(t.Columns, func(c *model.Column) bool {
+		return !strings.EqualFold(c.Name, column) && from[strings.ToLower(c.Name)]
+	})
+}
+
 // kvValue plans a key/value table's value column: each value is judged by
 // its row's key, which must be in the result beside it, from the same
-// table alias.
-func (r *Redactor) kvValue(p *plan, t *model.Table, tv scan.TableVerdict, alias string, cols []Column) {
+// table alias. A column of that name is never the key where it may be
+// another: where the statement writes the whole name in quotes, as in 'x'
+// AS 'm.meta_key', or gives the name to another column of the table.
+func (r *Redactor) kvValue(p *plan, t *model.Table, tv scan.TableVerdict, alias string, al dbconn.Aliases, cols []Column) {
 	keyIndex := -1
 	for j, c := range cols {
 		a, l, ok := strings.Cut(c.Name, ".")
-		if ok && strings.EqualFold(a, alias) && strings.EqualFold(l, tv.Summary.KeyColumn) {
+		if ok && strings.EqualFold(a, alias) && strings.EqualFold(l, tv.Summary.KeyColumn) &&
+			!al.DottedLabels[strings.ToLower(c.Name)] && !renamed(t, tv.Summary.KeyColumn, al) {
 			if keyIndex >= 0 {
 				p.withhold = "withheld (two key columns; select one " + tv.Summary.KeyColumn + ")"
 				return
@@ -503,6 +562,59 @@ func (r *Redactor) computed(p *plan, label string, al dbconn.Aliases, judge func
 		p.table, p.words = cands[0].Name, detect.Tokens(cands[0].Name)
 	}
 	p.whole = w
+}
+
+// keyValueTables summarises the key/value tables a statement names. Like
+// namesTable, it goes by every name the statement holds, not by the alias
+// walk. A table judged as a plain one, since data such as people's names
+// keys it, isn't one.
+func (r *Redactor) keyValueTables(names map[string]bool, judge func(*model.Table) scan.TableVerdict) []model.TableSummary {
+	var out []model.TableSummary
+	for _, t := range r.src.Schema.Tables {
+		if !names[strings.ToLower(t.Name)] || !t.IsData() || scan.KeyValueTable(t, r.src.Presets) == nil {
+			continue
+		}
+		if s := judge(t).Summary; s.Kind == "key/value" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// plainLabel is a label that can't be an expression's text.
+var plainLabel = regexp.MustCompile(`^[0-9A-Za-z_$\x{80}-\x{10FFFF}]+$`)
+
+// fromKeyValue says why a computed column of text whose label doesn't say
+// what it holds is withheld, in a statement that names the key/value tables
+// kvs: it may be made from a value, which only the key beside it in its own
+// row judges, or the statement doesn't show where it comes from. "" shows
+// it. name is the driver's whole name for the column.
+func (r *Redactor) fromKeyValue(name string, al dbconn.Aliases, kvs []model.TableSummary) string {
+	if len(kvs) == 0 {
+		return ""
+	}
+	from, ends := al.Sources(name)
+	for _, kv := range kvs {
+		if from["*"] || from[strings.ToLower(kv.ValueColumn)] {
+			return fmt.Sprintf("withheld (made from a key/value table's values; select %s and %s straight from the table)",
+				kv.KeyColumn, kv.ValueColumn)
+		}
+	}
+	for column := range ends {
+		if !r.namesColumn(al.Names, column) {
+			return "withheld (prodmask can't tell where this column comes from, and the statement reads a key/value table; " +
+				"give the column a label, or select it straight from its table)"
+		}
+	}
+	return ""
+}
+
+// namesColumn reports whether a column is one of a data table the statement
+// names.
+func (r *Redactor) namesColumn(names map[string]bool, column string) bool {
+	return slices.ContainsFunc(r.src.Schema.Tables, func(t *model.Table) bool {
+		return names[strings.ToLower(t.Name)] && t.IsData() && t.Column(column) != nil
+	})
 }
 
 // columnVerdict is a column's verdict from its table's findings: the worst
@@ -579,7 +691,11 @@ func (r *Redactor) value(p *plan, v Value, row []Value) (any, string) {
 	}
 	paths, levels := p.paths, p.levels
 	if p.kv != nil {
-		if f, lv, ok := r.keyVerdict(p.kv, row[p.kv.keyIndex]); ok {
+		key := row[p.kv.keyIndex]
+		if key.Null || key.Withheld > 0 || !utf8.Valid(key.Bytes) {
+			return Withheld, "withheld (its row has no key to judge it by)"
+		}
+		if f, lv, ok := r.keyVerdict(p.kv, string(key.Bytes)); ok {
 			if f.Path == "" {
 				return r.Token(string(f.Category), v.Bytes), "replaced (" + string(f.Category) + ", by its row's key)"
 			}
@@ -636,11 +752,7 @@ func (r *Redactor) profileKeys(kp *kvPlan, col int, rows [][]Value) {
 // key, a key family's, the result's own values under the key, then the
 // presets' hint and the key's name. It returns the strongest finding, and
 // every level where a finding it read hides keys.
-func (r *Redactor) keyVerdict(kp *kvPlan, key Value) (model.Finding, []string, bool) {
-	if key.Null || key.Withheld > 0 || !utf8.Valid(key.Bytes) {
-		return model.Finding{}, nil, false
-	}
-	k := string(key.Bytes)
+func (r *Redactor) keyVerdict(kp *kvPlan, k string) (model.Finding, []string, bool) {
 	label := k
 	var hint *detect.Hint
 	shown := detect.ShowKey(k)

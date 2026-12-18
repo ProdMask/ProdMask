@@ -17,7 +17,7 @@ The agent gets four tools:
 
 Every statement must be a single read. These run: `SELECT`, `WITH`, `TABLE`, `VALUES`, `DESCRIBE`, `EXPLAIN`, and a short list of `SHOW` forms. Four layers stand between a statement and your data, each stopping things the others don't:
 
-- **The statement rules.** They allow one statement at a time, and only a read. Built-in functions come from a reviewed list: those that wait, lock, read files, change or read the server's state, or name an account are refused, and so is any function the list doesn't know. Only the session's database can be named, plus a short list of `information_schema` tables, and the session's database can't be one of the server's own: `mysql`, `information_schema`, `performance_schema` or `sys`. Those `information_schema` tables still list, by name, the tables and columns of other databases the login can see. Variables, too, come from a short list. A `SHOW` with `WHERE` is refused, since MySQL doesn't bound a subquery there; filter with a `SELECT` on `information_schema` instead.
+- **The statement rules.** They allow one statement at a time, and only a read. Built-in functions come from a reviewed list: those that wait, lock, read files, change or read the server's state, name an account, or name a column after a value are refused, and so is any function the list doesn't know. Only the session's database can be named, plus a short list of `information_schema` tables, and the session's database can't be one of the server's own: `mysql`, `information_schema`, `performance_schema` or `sys`. Those `information_schema` tables still list, by name, the tables and columns of other databases the login can see. Variables, too, come from a short list. A `SHOW` with `WHERE` is refused, since MySQL doesn't bound a subquery there; filter with a `SELECT` on `information_schema` instead.
 - **The login check.** A login that can change the database or the server is refused (see [the login](#the-login)).
 - **A read-only session.** The server itself refuses writes, even from a stored function. Before each statement, prodmask checks that the connection still has its settings.
 - **Limits.** Each statement has a server-side time limit and a row ceiling. Calls run one at a time, and the user locks a statement took are released after it.
@@ -25,7 +25,7 @@ Every statement must be a single read. These run: `SELECT`, `WITH`, `TABLE`, `VA
 The replacement, for each result:
 
 - **By column.** A result column is tied to its table through the statement's aliases. It then takes the scan's verdict for that column: prodmask samples the table the first time a result touches it, as `prodmask scan` would. A renamed column takes the worst verdict among its table's columns of the same type. A computed column is judged by its label and values.
-- **By key.** In a key/value table such as `wp_usermeta`, each value is judged by the key beside it in the same row. Select the key column with the value column: a value column without its key is withheld.
+- **By key.** In a key/value table such as `wp_usermeta`, each value is judged by the key beside it in the same row. Select the key column with the value column: a value column without its key is withheld, and so is a value whose own row has no key, as a `ROLLUP`'s subtotals have none. Read any other way, through a subquery, a CTE, a `UNION` or `JSON_TABLE`, or by a function such as a pivot's `MAX(CASE WHEN meta_key = 'first_name' THEN meta_value END)`, text made from a value column is withheld too, unless its label says what it holds, as `AS first_name` does. So is a text column prodmask can't trace in a statement that reads a key/value table, and, in a `UNION`, a text column beside anything a later branch makes from a value column, even a number such as `SUM(meta_value)`. Numbers and dates made from it are judged by their label and values.
 - **In text.** Emails, phone numbers with a country or area code, card numbers, IBANs, IP addresses, password hashes, secrets and passwords in URLs are replaced wherever they appear, inside JSON and PHP-serialized values too. Some stay as stored: emails at the domains reserved for examples, published test card numbers, and the loopback and documentation address ranges.
 - **Keys in stored values.** Inside JSON and PHP-serialized values, keys that read as records about people, such as the logins of a map keyed by logins, show as tokens such as `[data_key 3f9a1c2b7d4e]` where the scan's findings show them as `(key hidden)` ([which keys hide](config.md#keys-the-scan-doesnt-show)). Where a finding's path runs through such keys and the value there is a number, the whole value is withheld, since a token can't replace a number.
 - **Withheld.** These show as `[withheld]`: a value over 1 MiB, a value that isn't valid UTF-8, and a structured value prodmask couldn't edit.
@@ -37,10 +37,12 @@ Server errors and warnings show their number and fixed words, never the server's
 
 Each result's notes say, by column, how many values were replaced or withheld and why. They never show the values themselves.
 
+prodmask reads the database's tables when it connects. Once a statement has run, and before its rows are shown, prodmask checks that the tables it names are still the same. If one was made, renamed or altered since, prodmask reads the tables again and runs the statement again; if they change again meanwhile, it answers "try again". If it still can't read a table the statement reads, it withholds every column that doesn't come straight from a table it has read.
+
 ## What it doesn't catch
 
 - A column renamed to another column of the same table and type, such as `last_name AS city`.
-- Computed columns, which are judged by their label and values only. So `CONCAT(first_name, ' ', last_name) AS customer` and `REVERSE(first_name)` show as stored, unless the label says what they hold.
+- Computed columns, which are judged by their label and values only. So `CONCAT(first_name, ' ', last_name) AS customer` and `REVERSE(first_name)` show as stored, unless the label says what they hold. So does a column renamed in a subquery, a CTE or a `UNION`, such as `n` in `SELECT x.n FROM (SELECT first_name AS n FROM customers) x`, or under a table alias the statement uses twice or names like a keyword, such as `offset`, or on MySQL in a `GROUP BY … WITH ROLLUP`.
 - People named in free text.
 - Keys of a key/value table that neither the sample nor the name rules flag.
 - A value inside a JSON or serialized value whose nearest key says nothing, such as `{"first_name": {"x": "Ada"}}`: only the nearest key is read.
@@ -48,6 +50,9 @@ Each result's notes say, by column, how many values were replaced or withheld an
 - Keys in stored values that read as records about people, at a level that only findings past the scan's first 25 for the column, or for the key in a key/value table, would show as `(key hidden)`. They show as stored.
 - Keys that read as records about people in a column a query renames or computes, such as `JSON_EXTRACT(doc, '$') AS x`, or reads through a view.
 - In a key/value table, a value at a flagged path of its key other than the strongest finding's. It takes a token only where its key's name or its text reads as personal data, so a number or a name there can show.
+- Numbers and dates made from a key/value table's values, such as `CAST(meta_value AS DATE) AS d`, which are judged by their label and values.
+- A table reloaded, or swapped for one with the same columns, after prodmask first sampled it: its columns keep that sample's verdict. The result's own values are still judged. One swapped away and back while a statement runs isn't noticed either.
+- A value kept in a user variable, as in `SELECT @a := meta_value …`, and read back by a later statement.
 - Low-confidence findings, which aren't replaced.
 
 An agent that wants to get around the replacement can. What prodmask holds firmly is read-only: the statement rules, the login check, the server's read-only session and the limits. For no real customer details, use a prodmask Pro copy.
@@ -119,6 +124,8 @@ The marker is what the copy wrote. It isn't a check of the rows. Pro's `verify` 
 | a statement | 64 KB | longer ones are refused |
 
 `prodmask mcp` holds two connections: one for the agent's statements and one for its own reads. The first time a result touches a table, it samples that table as `prodmask scan` does: a few hundred rows, or a key/value table's keys. Against production, a statement holds a shared metadata lock until it ends, so a deploy's `ALTER TABLE` can wait behind it and the app's queries behind that. Use a lower `--timeout`, a replica, or better, a Pro copy.
+
+Point it at one server. Behind an endpoint that spreads connections over replicas, its two connections can reach different servers, so what it checks and samples may not be what the agent's statement read.
 
 It needs MySQL 5.7 or MariaDB 10.5.2 or later to release locks after each statement; on older servers it closes the connection after each one instead. It refuses a server that can't mark a session read-only or has no statement time limit.
 

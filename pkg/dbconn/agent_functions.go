@@ -21,6 +21,7 @@ const (
 	classFile                         // reads or writes a file on the server
 	classServer                       // reads or changes the server's or replication's state, or is internal
 	classAccount                      // returns an account or a host
+	classLabel                        // names its column after an argument's value
 )
 
 // allowed reports whether an agent may call functions of the class.
@@ -353,7 +354,7 @@ var agentFuncs = map[string]agentFunc{
 	"MULTIPOLYGON":                       {classPure, onMySQL | onMariaDB},
 	"MULTIPOLYGONFROMTEXT":               {classPure, onMariaDB},
 	"MULTIPOLYGONFROMWKB":                {classPure, onMariaDB},
-	"NAME_CONST":                         {classPure, onMySQL | onMariaDB},
+	"NAME_CONST":                         {classLabel, onMySQL | onMariaDB},
 	"NATURAL_SORT_KEY":                   {classPure, onMariaDB},
 	"NEXTVAL":                            {classServer, onMariaDB},
 	"NOW":                                {classTime, onMySQL | onMariaDB},

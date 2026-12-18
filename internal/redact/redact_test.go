@@ -674,3 +674,56 @@ func TestRedactHiddenPaths(t *testing.T) {
 		}
 	})
 }
+
+// TestUnreadTable: when the statement reads a table the schema doesn't
+// hold, or holds without columns, every column not tied to a known table is
+// withheld, and what isn't a table of the schema's leaves the result as it
+// was.
+func TestUnreadTable(t *testing.T) {
+	summary := table("customer_summary", "id int", "status varchar")
+	summary.Type = "VIEW"
+	bare := table("partners")
+	bare.Type = "VIEW"
+	tables := []*model.Table{customers(), summary, bare, table("a", "id int"), table("imports")}
+	h := newHarness(false, nil, tables...)
+	one := func(sql, name, typ, value, want string) form { return form{sql, []cell{{name, typ, value, want}}} }
+	for _, f := range []form{
+		// A table the schema doesn't hold, and one it holds without columns.
+		one("SELECT n.first_name AS a FROM newcomers n", "n.a", "VARCHAR", "Ada", unreadNote),
+		one("SELECT UPPER(first_name) AS a FROM newcomers", "a", "VARCHAR", "ADA", unreadNote),
+		one("SELECT i.first_name AS a FROM imports i", "i.a", "VARCHAR", "Ada", unreadNote),
+		one("SELECT UPPER(first_name) AS a FROM Imports", "a", "VARCHAR", "ADA", unreadNote),
+		one("SELECT COUNT(*) AS n FROM newcomers", "n", "BIGINT", "31", unreadNote),
+		one("SELECT UPPER(x.f) AS a FROM customers c JOIN (SELECT first_name AS f FROM newcomers) x ON 1=1", "a", "VARCHAR", "ADA", unreadNote),
+		// A column of a known table is judged as it was beside one.
+		{"SELECT c.status, c.first_name, s.status, p.topic, n.colour FROM customers c, customer_summary s, partners p, newcomers n",
+			[]cell{{"c.status", "VARCHAR", "active", ""}, {"c.first_name", "VARCHAR", "Ada", "person_name"},
+				{"s.status", "VARCHAR", "active", ""}, {"p.topic", "VARCHAR", "blue", unreadNote}, {"n.colour", "VARCHAR", "blue", unreadNote}}},
+		// A CTE that reads the table without columns it's named like.
+		one("WITH imports AS (SELECT first_name AS a FROM imports) SELECT imports.a FROM imports", "imports.a", "VARCHAR", "Ada", unreadNote),
+
+		// What the schema doesn't list, or needs no columns.
+		one("SELECT s.status AS a FROM customer_summary s", "s.a", "VARCHAR", "active", ""),
+		one("SELECT p.topic FROM partners p", "p.topic", "VARCHAR", "blue", ""),
+		one("WITH w AS (SELECT status AS a FROM customers) SELECT w.a FROM w", "w.a", "VARCHAR", "active", ""),
+		one("WITH W AS (SELECT 'blue' AS a) SELECT MAX(a) AS b FROM w", "b", "VARCHAR", "blue", ""),
+		one("SELECT x.a FROM (SELECT status AS a FROM customers) x", "x.a", "VARCHAR", "active", ""),
+		{"SELECT t.TABLE_ROWS, c.status FROM customers c JOIN information_schema.TABLES t ON t.TABLE_NAME = c.status",
+			[]cell{{"t.TABLE_ROWS", "UNSIGNED BIGINT", "31", ""}, {"c.status", "VARCHAR", "active", ""}}},
+		one("SELECT seq_1_to_3.seq FROM seq_1_to_3", "seq_1_to_3.seq", "UNSIGNED BIGINT", "2", ""),
+		one("SELECT s.seq AS a FROM SEQ_1_to_30_STEP_5 s", "s.a", "UNSIGNED BIGINT", "6", ""),
+		one("SELECT 1 FROM DUAL", "1", "BIGINT", "1", ""),
+		one("SELECT (SELECT COUNT(*) FROM a) AS x FROM DUAL", "x", "BIGINT", "31", ""),
+		one("SELECT NTH_VALUE(x, 2) FROM FIRST OVER (ORDER BY x) AS n FROM (SELECT status AS x FROM customers) c", "n", "VARCHAR", "active", ""),
+		one("SHOW COLUMNS FROM newcomers", "Field", "VARCHAR", "first_name", ""),
+		one("EXPLAIN SELECT n.first_name FROM newcomers n", "select_type", "VARCHAR", "SIMPLE", ""),
+		one("DESC SELECT n.first_name FROM newcomers n", "select_type", "VARCHAR", "SIMPLE", ""),
+		one("DESCRIBE SELECT n.first_name FROM newcomers n", "select_type", "VARCHAR", "SIMPLE", ""),
+		one("DESCRIBE newcomers", "Field", "VARCHAR", "first_name", ""),
+	} {
+		h.check(t, f)
+	}
+	// A name that only begins like a sequence table's is a table's.
+	h.check(t, one("SELECT s.a FROM seq_1_to_3_names s", "s.a", "VARCHAR", "Ada", unreadNote))
+	newHarness(true, nil, tables...).check(t, one("SELECT n.first_name AS a FROM newcomers n", "n.a", "VARCHAR", "Ada", ""))
+}

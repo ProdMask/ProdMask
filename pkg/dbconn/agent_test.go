@@ -95,7 +95,22 @@ var agentRefused = []string{
 	`SELECT DECIMAL(10)`,
 	"SELECT (`select`('x'))",
 	"SELECT CONCAT(first_name, '') AS `p.name` FROM customers",
+	"SELECT 'm.meta_key\x00', m.meta_value FROM m",
+	"SELECT MAX(meta_value) AS 'a\x00b' FROM m",
+	"SELECT MAX(meta_value) AS `a\x00b` FROM m",
+	"SELECT a AS \"a\x00b\" FROM t WHERE b = 'c'",
+	"SHOW TABLES LIKE 'a\x00'",
 	"SELECT a FROM `t.x`",
+	// A column the server names by other letters than the statement's.
+	`SELECT NAME_CONST('a', 1)`,
+	`SELECT NAME_CONST(0x6D2E6D6574615F6B6579, 'theme'), m.meta_value FROM m`,
+	"SELECT _latin1'\xc3\xa9'",
+	"SELECT _ascii '\xc3\xa9m.meta_key', m.meta_value FROM m",
+	"SELECT _binary'm.meta' '_key\xc3\xa9', m.meta_value FROM m",
+	"SELECT _armscii8\"m\xc2\xa9meta_key\", m.meta_value FROM m",
+	"SELECT _utf8'\xf0\x9f\x98\x80'",
+	"SELECT _utf8mb3\"\xf0\x9f\x98\x80\"",
+	"SELECT N'\xf0\x9f\x98\x80m.meta_key', m.meta_value FROM m",
 	`SELECT CAN_ACCESS_TABLE('shop', 't')`,
 	`SELECT ROLES_GRAPHML()`,
 	// Writes and control.
@@ -278,6 +293,8 @@ var agentAllowed = []string{
 	`SELECT shop.t.a FROM shop.t`,
 	`SELECT 1.5, .5, 1e3, 1.5e3`,
 	`SELECT a AS customer FROM t`,
+	"SELECT '\xc3\xa9 \xf0\x9f\x98\x80', _utf8mb4'\xc3\xa9 \xf0\x9f\x98\x80', _utf8'\xc3\xa9', N'\xc3\xa9', _latin1'abc', _binary 'abc'",
+	"SELECT a AS '\xc3\xa9' FROM t WHERE a = '\xc3\xa9'",
 }
 
 var agentAllowedMySQL = []string{
@@ -294,6 +311,7 @@ var agentAllowedMariaDB = []string{
 	`SELECT NVL(a, 1), SFORMAT('{}', a) FROM t`,
 	`SELECT PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY b) OVER () FROM t`,
 	`VALUES (1, 2)`,
+	"SELECT a AS '\xf0\x9f\x98\x80' FROM t",
 }
 
 func TestAgentRefuses(t *testing.T) {
@@ -447,6 +465,9 @@ func TestAgentWords(t *testing.T) {
 		`SELECT * FROM mysql.user`:  "mysql",
 		`EXPLAIN ANALYZE SELECT 1`:  "EXPLAIN ANALYZE",
 		"SELECT a AS `p.name`":      "dot",
+		"SELECT a AS 'p\x00'":       "NUL",
+		`SELECT NAME_CONST('a', 1)`: "names a column after a value",
+		"SELECT _latin1'\xc3\xa9'":  "character set's name",
 		`SELECT * FROM t PROCEDURE`: "PROCEDURE",
 	} {
 		err := CheckAgentStatement(q, testScope("mysql"))
@@ -462,18 +483,65 @@ func TestAgentFunctionsListed(t *testing.T) {
 	for name, class := range map[string]funcClass{
 		"SLEEP": classWait, "BENCHMARK": classWait, "GET_LOCK": classLock, "RELEASE_ALL_LOCKS": classLock,
 		"LOAD_FILE": classFile, "USER": classAccount, "CURRENT_USER": classAccount, "ROLES_GRAPHML": classServer,
-		"NOW": classTime, "CURDATE": classTime, "DATABASE": classSession, "CONCAT": classPure,
+		"NOW": classTime, "CURDATE": classTime, "DATABASE": classSession, "CONCAT": classPure, "NAME_CONST": classLabel,
 	} {
 		if f, ok := agentFuncs[name]; !ok || f.class != class {
 			t.Errorf("%s: %+v, want class %d", name, f, class)
 		}
 	}
 	for name, f := range agentFuncs {
-		if f.class < classPure || f.class > classAccount || f.flavors == 0 || f.flavors&^(onMySQL|onMariaDB) != 0 {
+		if f.class < classPure || f.class > classLabel || f.flavors == 0 || f.flavors&^(onMySQL|onMariaDB) != 0 {
 			t.Errorf("%s: %+v", name, f)
 		}
 		if name != strings.ToUpper(name) || !isASCII(name) {
 			t.Errorf("%s: not upper-case ASCII", name)
+		}
+	}
+}
+
+// TestAgentNamesTheServerChanges: SQL_CACHE after SELECT, where MySQL 8
+// reads a column's name and the walk a modifier, a string in a character set
+// that changes ASCII letters when the server names a column after it, and a
+// character set's name before a hex or bit value, are refused. Elsewhere
+// SQL_CACHE is a name, as a user variable, a label, a table's alias or
+// quoted; SQL_NO_CACHE is still a modifier to both servers; and ASCII
+// strings in the usual character sets still pass.
+func TestAgentNamesTheServerChanges(t *testing.T) {
+	for _, flavor := range []string{"mysql", "mariadb"} {
+		for _, q := range []string{
+			"SELECT SQL_CACHE a FROM t",
+			"SELECT DISTINCT SQL_CACHE a FROM t",
+			"SELECT sql_cache.a FROM t sql_cache",
+			"SELECT sql_cache a, meta_value FROM wp_usermeta",
+			"SELECT _utf16'ab' FROM t",
+			"SELECT _utf16le'ab' FROM t",
+			"SELECT _ucs2'ab' FROM t",
+			"SELECT _utf32'ab' FROM t",
+			"SELECT _utf16 'a' 'b' FROM t",
+			"SELECT _swe7'a{b}' FROM t",
+			"SELECT _filename'a-b' FROM t",
+			"SELECT _ucs2 0x0061 FROM t",
+			"SELECT _latin1 X'41' FROM t",
+			"SELECT _binary b'1' FROM t",
+		} {
+			if err := CheckAgentStatement(q, testScope(flavor)); !errors.Is(err, ErrAgentStatement) {
+				t.Errorf("%s: %q: %v, want a refusal", flavor, q, err)
+			}
+		}
+		for _, q := range []string{
+			"SELECT `sql_cache`, t.sql_cache, t.sql_no_cache FROM t",
+			"SELECT COUNT(*) AS n FROM t WHERE @sql_cache IS NULL AND IFNULL(@sql_no_cache, 0) = 0",
+			"SELECT 1 AS sql_cache, 2 AS sql_no_cache FROM t",
+			"SELECT SQL_NO_CACHE a FROM t",
+			"SELECT DISTINCT SQL_NO_CACHE a FROM t",
+			"SELECT b.a, sql_cache.a FROM t sql_cache JOIN t b ON b.a = sql_cache.a",
+			"SELECT `sql_cache`.a FROM t sql_cache",
+			"SELECT _latin1'abc', _utf8mb4'ab', _utf8'ab', _binary'ab', _ascii'ab' FROM t",
+			"SELECT 0x41, X'41', b'1', x'4142' FROM t",
+		} {
+			if err := CheckAgentStatement(q, testScope(flavor)); err != nil {
+				t.Errorf("%s: %q: %v", flavor, q, err)
+			}
 		}
 	}
 }

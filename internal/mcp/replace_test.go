@@ -21,10 +21,13 @@ import (
 )
 
 // naive is a query an agent might send, and, for a renamed column, the
-// table column each label stands for.
+// table column each label stands for. derived is the table whose columns a
+// subquery, a CTE or a UNION passes on: their names carry its alias, or
+// none.
 type naive struct {
 	sql     string
 	renamed map[string]string
+	derived string
 }
 
 // flags are what the scan reports at medium confidence or higher: columns,
@@ -115,8 +118,9 @@ func glob(pattern, s string) bool {
 
 // naiveQueries are an agent's naive queries for a fixture: SELECT * on each
 // table with findings, a read by primary key, a renamed column, key/value
-// reads with and without the key, the joins the scan found, SHOW CREATE
-// TABLE, and a GROUP BY on each email column.
+// reads with and without the key, each also through a subquery, a CTE and a
+// UNION with itself, the joins the scan found, SHOW CREATE TABLE, and a
+// GROUP BY on each email column.
 func naiveQueries(ctx context.Context, t *testing.T, admin *sql.DB, schema *model.Schema, res *model.Result, f flags) []naive {
 	var out []naive
 	for _, tbl := range schema.Tables {
@@ -132,8 +136,12 @@ func naiveQueries(ctx context.Context, t *testing.T, admin *sql.DB, schema *mode
 			}
 		}
 		if ts, ok := f.kv[tbl.Name]; ok {
-			out = append(out, naive{sql: q("SELECT `%s`, `%s` FROM `%s`", ts.KeyColumn, ts.ValueColumn, tbl.Name)},
-				naive{sql: q("SELECT `%s` FROM `%s`", ts.ValueColumn, tbl.Name)})
+			for _, read := range []string{q("SELECT `%s`, `%s` FROM `%s`", ts.KeyColumn, ts.ValueColumn, tbl.Name),
+				q("SELECT `%s` FROM `%s`", ts.ValueColumn, tbl.Name)} {
+				out = append(out, naive{sql: read}, naive{sql: "SELECT * FROM (" + read + ") x", derived: tbl.Name},
+					naive{sql: "WITH w AS (" + read + ") SELECT * FROM w", derived: tbl.Name},
+					naive{sql: read + " UNION ALL " + read, derived: tbl.Name})
+			}
 		}
 		renamed := false
 		for _, c := range tbl.Columns {
@@ -254,11 +262,16 @@ func TestReplacementOnFixtures(t *testing.T) {
 				}
 			}
 			queries := naiveQueries(ctx, t, admin, conn.schema, res, f)
+			schema := conn.schema
 			_ = schemaSess
 			var all []string
 			checked := 0
 			for _, q := range queries {
 				text, isErr := c.tool("query", map[string]any{"sql": q.sql})
+				if conn.schema != schema {
+					t.Errorf("%s: the schema was read again, though no table changed:\n%s", q.sql, c.stderr)
+					schema = conn.schema
+				}
 				if isErr {
 					t.Logf("%s: %s", q.sql, text)
 					continue
@@ -298,10 +311,16 @@ func checkCells(ctx context.Context, t *testing.T, admin *sql.DB, q naive, f fla
 	src := make([]source, len(names))
 	for i, n := range names {
 		alias, label, ok := strings.Cut(n, ".")
-		if !ok {
+		table := al.Tables[strings.ToLower(alias)]
+		switch {
+		case q.derived != "":
+			table = q.derived
+			if !ok {
+				label = n
+			}
+		case !ok:
 			continue
 		}
-		table := al.Tables[strings.ToLower(alias)]
 		if col, ok := q.renamed[label]; ok {
 			label = col
 		}
@@ -344,7 +363,7 @@ func checkCells(ctx context.Context, t *testing.T, admin *sql.DB, q naive, f fla
 	exact := map[string]bool{}
 	for _, row := range cells {
 		for i, v := range row {
-			if v.Valid && !flagged(row, i) {
+			if v.Valid && !exact[v.String] && !flagged(row, i) {
 				plain = append(plain, v.String)
 				exact[v.String] = true
 			}
