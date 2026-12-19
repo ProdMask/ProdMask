@@ -12,8 +12,13 @@ import (
 
 // The files in testdata/real are what the real dump tools wrote for the
 // dump-shapes fixture at their default settings: mysqldump 8.4.13 against
-// MySQL 8.4.13 and mariadb-dump 11.8.9 against MariaDB 11.8.9. The data is
-// invented. The header's Host line was set to localhost.
+// MySQL 8.4.13, mariadb-dump 11.8.9 against MariaDB 11.8.9, and gdpr-dump
+// 5.0.7, whose writer is mysqldump-php, with a config that names only the
+// database. gdpr-dump dumped the mysqldump file loaded into MySQL 8.4.13, so
+// its columns carry the CHARACTER SET and COLLATE that MySQL writes back for a
+// column created with an explicit COLLATE. The data is invented. The header's
+// Host line was set to localhost, and gdpr-dump's line ends, CRLF on Windows,
+// are LF as git stores them.
 
 type snippetVisitor struct {
 	BaseVisitor
@@ -30,7 +35,7 @@ func (v *snippetVisitor) Unread(u Unread)                     { v.unread = appen
 
 func TestRealToolSnippets(t *testing.T) {
 	files, err := filepath.Glob(filepath.Join("testdata", "real", "*.sql"))
-	if err != nil || len(files) != 2 {
+	if err != nil || len(files) != 3 {
 		t.Fatalf("snippets: %v, %v", files, err)
 	}
 	wantRows := map[string]int{
@@ -57,8 +62,11 @@ func TestRealToolSnippets(t *testing.T) {
 				t.Errorf("too few statements: %d, %d structure", st.Statements(), st.Structure)
 			}
 			wantProducer := "mysqldump 8.4.13"
-			if strings.HasPrefix(name, "mariadb") {
+			switch {
+			case strings.HasPrefix(name, "mariadb"):
 				wantProducer = "mariadb-dump 11.8.9"
+			case strings.HasPrefix(name, "gdpr-dump"):
+				wantProducer = "mysqldump-php"
 			}
 			if v.header.Producer != wantProducer {
 				t.Errorf("producer %q, want %q", v.header.Producer, wantProducer)

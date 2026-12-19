@@ -3,16 +3,24 @@
 `prodmask scan --dump FILE` reads a SQL dump file in place of a database and reports what a scan of that database would find in it. Run it on the dump your masking tool wrote, before the dump goes anywhere: it shows which columns and keys still look like personal data or secrets. It reads the file and nothing else. There is no server and no password, and it changes nothing.
 
 ```bash
-prodmask scan --dump shop-masked.sql.gz --fail-on high
+prodmask scan --dump shop-masked.sql.gz
 ```
 
 Reports hold names, counts and categories, never a value from the file.
+
+To fail a build on what a masked dump still holds, gate on [the leak check](leak-check.md#a-dump-file). It counts the real production values the dump still has, of [the kinds it checks](leak-check.md#what-counts), by keyed hashes of a sample of production:
+
+```bash
+prodmask leak-check compare --dump shop-masked.sql.gz --key-file leak.key --hashes shop.leakhashes.json --fail-on high
+```
+
+A gate on the scan itself fails on most masked dumps. A masker's fake values keep the shape of what they replace, and a column named for personal data is found by its name even when it's emptied.
 
 ## What it can't tell you
 
 Read this first, because "nothing found" is the result most people hope for.
 
-- **A finding is a shape.** The scan judges the names of columns and keys and the shape of the values in them: something that looks like an email address, a phone number or a key. A masked value can look the same as a real one, and a real one can look like nothing. A masker's fake addresses are found, and so is a real address that was left alone. To count real production values in a dump, use `prodmask leak-check compare --dump`, which looks for values from production by their keyed hashes.
+- **A finding is a shape.** The scan judges the names of columns and keys and the shape of the values in them: something that looks like an email address, a phone number or a key. A masked value can look the same as a real one, and a real one can look like nothing. A masker's fake addresses are found, and so is a real address that was left alone. To count real production values in a dump, use `prodmask leak-check compare --dump`, which looks for values from production by their keyed hashes. That count, not the scan's findings, is what to gate a masked dump on.
 - **It judges a sample.** By default, up to 300 rows of each table, the same rows a scan of a database reads, and every key of the key/value tables such as `wp_options` and `wp_postmeta`. A value in a row it didn't read isn't judged. Raise `--sample-rows` to read more.
 - **For a table with no integer key, it judges the first rows of the file.** A scan of a database reads the first rows the server returns. From a file, those are the first rows written, which are the same rows only when the dump was written in the table's natural order, as `mysqldump` writes it. A table whose first rows are masked and whose later rows aren't looks clean.
 - **Triggers, routines, events and views aren't judged.** Their bodies can hold values, such as a literal address in a trigger. The report says how many there are (the JSON report in `bodies_not_judged`), and it passes the gate. A trigger, routine or event whose body the reader can't follow isn't read, and fails the gate.
@@ -28,27 +36,30 @@ Read this first, because "nothing found" is the result most people hope for.
 
 ## Use it after each masker
 
-Check the file the masker wrote, in the form you will ship.
+Check the file the masker wrote, in the form you will ship. Gate on the leak check, which counts the real production values the file still holds, of the kinds it checks, and read the scan's report beside it. The leak check needs a hash file made from production with `prodmask leak-check hash`, [from a database](leak-check.md#hash) or [from a dump](leak-check.md#hash-from-a-dump), and the key it was made with.
 
 With `mysqldump` or `mariadb-dump`, dump the masked database to a file, keeping its structure:
 
 ```bash
 mysqldump --single-transaction --default-character-set=utf8mb4 --databases shop_staging > shop-masked.sql
-prodmask scan --dump shop-masked.sql --fail-on high
+prodmask leak-check compare --dump shop-masked.sql --key-file leak.key --hashes shop.leakhashes.json --fail-on high
+prodmask scan --dump shop-masked.sql
 ```
 
 With [gdpr-dump](https://github.com/Smile-SA/gdpr-dump), which writes a masked dump as it goes:
 
 ```bash
 gdpr-dump config.yaml > shop-masked.sql
-prodmask scan --dump shop-masked.sql --fail-on high
+prodmask leak-check compare --dump shop-masked.sql --key-file leak.key --hashes shop.leakhashes.json --fail-on high
+prodmask scan --dump shop-masked.sql
 ```
 
 With [myanon](https://github.com/ppomes/myanon), which masks a dump on its way through:
 
 ```bash
 myanon -f myanon.conf < shop.sql > shop-masked.sql
-prodmask scan --dump shop-masked.sql --fail-on high
+prodmask leak-check compare --dump shop-masked.sql --key-file leak.key --hashes shop.leakhashes.json --fail-on high
+prodmask scan --dump shop-masked.sql
 ```
 
 Compress the file if you like; `--dump` reads gzip as it is. The file is read twice, so it takes a path, not standard input, and it must not change while the scan runs.
@@ -90,13 +101,15 @@ These don't go with `--dump`, and give exit status 2: `--dsn` and `--project`, `
 
 `--fail-on` works as it does on a database, with one addition: a statement that wasn't read can hide a finding, so it fails the gate too.
 
+It fails on any column named or shaped like personal data or a secret whose finding is at or above `--fail-on`, so it suits a dump meant to leave personal data out altogether, such as an export of a shop's product tables alone. A masker's fakes keep their shape, and an emptied column keeps its name, so gate a masked dump on [the leak check](leak-check.md#a-dump-file) instead.
+
 | Case | Exit |
 |---|---|
 | a finding at or above `--fail-on` | 3, whatever else is unread |
 | no such finding, and a statement was left unread | 1, after the report, with a line on standard error |
 | everything read, nothing at the threshold | 0 |
 | no `--fail-on` | 0; the report lists everything |
-| a file with no rows | 0, with the warning that no values were judged |
+| a file with no rows | judged by names alone, with the warning that no values were judged: 3 if a name is a finding at or above `--fail-on`, else 0 |
 | unread statements of another database than the one checked | not counted |
 | an unread statement whose database can't be told | counted |
 | a gzip file that ends early or is damaged | 1, after the report of what was read, whatever `--fail-on` says |

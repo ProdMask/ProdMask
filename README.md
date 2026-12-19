@@ -241,12 +241,16 @@ Give the agent a login of its own that can only read, and point it at a prodmask
 `prodmask scan --dump` reads a SQL dump file, plain or gzip, in place of a database, and reports what a scan would find in it. Run it on the file your masking tool wrote, before the file goes anywhere. It needs no server.
 
 ```bash
-prodmask scan --dump shop-masked.sql.gz --fail-on high
+prodmask scan --dump shop-masked.sql.gz
 ```
 
-A finding is a shape: a masked value can look the same as a real one, and only a sample of rows is judged. A statement the reader couldn't read is listed in the report and fails `--fail-on`. See [docs/dump-check.md](docs/dump-check.md) for what it can't tell you, how to run it after `mysqldump`, gdpr-dump and myanon, and the exit statuses.
+A finding is a shape: a masked value can look the same as a real one, and only a sample of rows is judged. So gate a masked dump on what it still holds, not on its shapes. The leak check counts the real production values the dump still has, of the kinds it checks, with a hash file made from production (see [Check a staging database for real values](#check-a-staging-database-for-real-values)):
 
-The scan judges shapes. To count the real production values a dump still holds, use the leak check on it: `prodmask leak-check compare --dump`, with a hash file made from production (see [Check a staging database for real values](#check-a-staging-database-for-real-values)).
+```bash
+prodmask leak-check compare --dump shop-masked.sql.gz --key-file leak.key --hashes shop.leakhashes.json --fail-on high
+```
+
+The scan lists the statements the reader couldn't read, and such a statement fails its `--fail-on`. See [docs/dump-check.md](docs/dump-check.md) for what it can't tell you, how to run it after `mysqldump`, gdpr-dump and myanon, and the exit statuses.
 
 ## Check an evidence report
 

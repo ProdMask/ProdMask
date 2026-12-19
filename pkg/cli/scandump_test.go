@@ -557,7 +557,7 @@ func lineDiff(want, got string) string {
 // check.
 func TestScanDumpBodies(t *testing.T) {
 	files, err := filepath.Glob(filepath.Join("..", "sqldump", "testdata", "real", "*.sql"))
-	if err != nil || len(files) != 2 {
+	if err != nil || len(files) != 3 {
 		t.Fatalf("snippets: %v, %v", files, err)
 	}
 	for _, f := range files {
