@@ -157,8 +157,11 @@ jobs:
           tar -xzf "$RUNNER_TEMP/mcp-publisher.tar.gz" -C "$RUNNER_TEMP" mcp-publisher
           chmod +x "$RUNNER_TEMP/mcp-publisher"
       - name: Validate server.json
-        run: "$RUNNER_TEMP/mcp-publisher" validate
+        run: |
+          "$RUNNER_TEMP/mcp-publisher" validate
       - name: Log in with GitHub OIDC
-        run: "$RUNNER_TEMP/mcp-publisher" login github-oidc
+        run: |
+          "$RUNNER_TEMP/mcp-publisher" login github-oidc
       - name: Publish to Official MCP Registry
-        run: "$RUNNER_TEMP/mcp-publisher" publish
+        run: |
+          "$RUNNER_TEMP/mcp-publisher" publish
