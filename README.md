@@ -3,97 +3,153 @@
 [![CI](https://github.com/ProdMask/ProdMask/actions/workflows/ci.yml/badge.svg)](https://github.com/ProdMask/ProdMask/actions/workflows/ci.yml)
 [![Go Reference](https://pkg.go.dev/badge/github.com/ProdMask/ProdMask.svg)](https://pkg.go.dev/github.com/ProdMask/ProdMask)
 [![Release](https://img.shields.io/github/v/release/ProdMask/ProdMask)](https://github.com/ProdMask/ProdMask/releases)
-[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-Find out what a plain copy of your production MySQL or MariaDB database would carry into staging, before you make one.
+**Read-only MySQL and MariaDB scanner, staging leak checker, and an MCP server that masks personal data for coding agents.**
+
+Find personal data, live API/payment keys, and active emails, webhooks, or scheduled renewals before a staging copy touches real customers, or let coding agents query a database from your development environment, with personal data and secrets replaced by tokens, and no writes.
+
+Single Go binary · 1 direct dependency (`go-sql-driver/mysql`) · Apache-2.0 · Zero telemetry · Never prints sampled values.
 
 ![A terminal recording of prodmask scan on the fake shop: the summary, what staging could do to real people, and the findings by table](https://raw.githubusercontent.com/ProdMask/ProdMask/main/docs/demo.gif)
 
-`prodmask scan` connects read-only and samples a few hundred rows per table. Besides the fixed statements its database driver sends as it connects, every statement it sends is checked to be a read before it reaches the server. It reports:
+## What is included
 
-- **Personal data and secrets:**
-  - emails, phone numbers, addresses, names, dates of birth, national and tax IDs, device and hardware IDs, push notification tokens;
-  - IBANs, card numbers, password hashes, and passwords stored as plain text;
-  - API keys and tokens: Stripe, AWS, GitHub, Slack, Discord, Telegram, Google OAuth, Paddle, Postman and about 60 more formats, keys labelled `apikey`, and passwords inside URLs and `Authorization` headers ([what counts](#what-counts-as-a-credential)), including inside JSON and PHP-serialized values;
-  - email addresses inside URLs, and messages people send each other, such as private messages and notifications.
-- **What staging would do to real people:**
-  - payment gateways in live mode;
-  - mail settings that reach real inboxes;
-  - active webhooks;
-  - scheduled subscription renewals and queued jobs.
-- **How the tables link up:** declared foreign keys, plus links inferred from naming and checked against the data, including Laravel polymorphic relations.
+| Command | What it does |
+| --- | --- |
+| `prodmask scan` | Audits a live MySQL/MariaDB database or offline SQL dump for PII, secrets, and live side effects (payments, mailers, webhooks, cron/queues). |
+| `prodmask mcp` | Runs a local stdio MCP server so AI coding agents can inspect a database read-only with PII and secrets tokenized on the fly. |
+| `prodmask leak-check` | Checks whether an existing staging database or masked dump still holds sampled real customer values from production, using keyed hashes. |
+| `prodmask evidence verify` | Verifies cryptographically signed evidence reports produced by ProdMask Pro. |
 
-It knows WordPress and WooCommerce, Magento 2 and Laravel, and works on any MySQL or MariaDB schema. Every change is tested against MySQL 8.4 and MariaDB 11.8. For Magento it handles 2.4, Open Source or Adobe Commerce, with or without a table prefix; its tests use a trimmed 2.4 schema with no prefix, and older releases aren't tested.
-
-Reports name tables, columns, keys and JSON paths, with counts and categories. They never contain the sampled values. Key names can hold data too, such as a user's email address inside a meta key. Those are shown as patterns like `um_email_as_username_*`, one line for all the keys that share the pattern. A key that reads as a plain word, such as a login, is shown as it is, unless it sits in a stored value beside other keys that read as records about people, as in a map keyed by logins; then it shows as `(key hidden)` ([which keys are hidden](docs/config.md#keys-the-scan-doesnt-show)).
-
-It runs on your machine and connects only to the database you name. It sends nothing anywhere: no telemetry, no update checks.
+Built-in presets for **WordPress** (including multisite), **WooCommerce** (including HPOS and Action Scheduler), **Magento 2**, and **Laravel**, and works on any custom MySQL or MariaDB schema. Tested in CI on MySQL 8.4 and MariaDB 11.8.
 
 See a [sample report](https://prodmask.com/sample-report) from test databases filled with made-up customers.
 
-## Try it in 60 seconds
+## What `prodmask scan` reports
 
-With Docker and [prodmask installed](#install), scan the [fake shop](examples/), a WooCommerce database full of invented customers, orders and keys:
+* **Personal data and secrets:**
+  * Emails, phone numbers, addresses, names, dates of birth, national and tax IDs, device and hardware IDs, push notification tokens, and private messages or notifications.
+  * IBANs, card numbers, password hashes, and plaintext passwords.
+  * ~60+ API key and token formats (Stripe, AWS, GitHub, Slack, Discord, Telegram, Google OAuth, Paddle, Postman, and more), keys labelled `apikey`, and credentials inside URLs and `Authorization` headers ([what counts](docs/credentials.md)), including inside JSON and PHP-serialized values.
+* **What staging would do to real people:**
+  * Payment gateways enabled in live mode (such as Stripe or Braintree).
+  * Mail settings configured to reach real customer or staff inboxes.
+  * Active webhooks and scheduled remote backups (such as UpdraftPlus to S3).
+  * Scheduled subscription renewals, pending cron jobs, and queued workers.
+* **Table relationships:** Declared foreign keys plus links inferred from naming and verified against the data, including Laravel polymorphic relations.
+
+Reports list table, column, key, and JSON path names with counts and categories, never sampled values. Key names that embed personal data or act as user-keyed maps are collapsed into patterns (such as `um_email_as_username_*`) or replaced with `(key hidden)` ([which keys are hidden](docs/config.md#keys-the-scan-doesnt-show)).
+
+Preset rules cover Magento 2.4 Open Source and Adobe Commerce with or without table prefixes; live DB CI tests run against a trimmed, unprefixed 2.4 schema.
+
+## Try it on the fake shop
+
+### Option 1: Docker only (no local install)
+
+Clone the sample WooCommerce shop (filled with invented customers, orders, and keys) and scan it with the official image:
+
+```bash
+git clone --depth 1 https://github.com/ProdMask/ProdMask.git
+cd ProdMask/examples
+docker compose run --rm scan
+```
+
+Remove the container and volumes when finished:
+
+```bash
+docker compose --profile scan down -v
+```
+
+### Option 2: Scan a SQL dump offline (no database connection)
+
+Already have a `mysqldump` or `mariadb-dump` file? Scan it locally without touching a live server:
+
+```bash
+prodmask scan --dump backup.sql
+```
+
+<details>
+<summary>Run the fake shop locally with a pre-installed prodmask binary (or PowerShell)</summary>
 
 ```bash
 git clone --depth 1 https://github.com/ProdMask/ProdMask.git
 cd ProdMask/examples
 docker compose up -d --wait
 PRODMASK_PASSWORD=demo prodmask scan --dsn 'mysql://prodmask_ro@127.0.0.1:3399/shop'
+docker compose down -v
 ```
 
-The first start downloads MariaDB and loads the shop, which takes a minute or so. `docker compose down -v` removes it all. [examples/README.md](examples/README.md) has the steps for PowerShell, and for loading the shop into a server of your own.
+See [examples/README.md](examples/README.md) for PowerShell steps and instructions for loading the shop into your own server.
 
-With only Docker, skip the install: in `examples/`, `docker compose run --rm scan` starts the shop and scans it with prodmask's image. `docker compose --profile scan down -v` removes it all.
+</details>
 
 ## Install
 
-1. Download the archive for your system from the [releases page](https://github.com/ProdMask/ProdMask/releases). There are builds for Linux, macOS and Windows, each for amd64 and arm64.
-2. Download `checksums.txt` from the same release.
-3. Check the archive against it, changing `linux_amd64` to match your archive. On macOS, use `shasum -a 256 -c` instead of `sha256sum -c`:
+### Docker
 
-```bash
-grep _linux_amd64.tar.gz checksums.txt | sha256sum -c
-```
-
-4. Unpack the archive and put `prodmask` on your `PATH`.
-
-On Windows, compare the output of `Get-FileHash` with the line in `checksums.txt`.
-
-To build it yourself instead, use Go 1.27 or later. The only dependency is `github.com/go-sql-driver/mysql`. Install it straight from the module:
-
-```bash
-go install github.com/ProdMask/ProdMask/cmd/prodmask@latest
-```
-
-Or build it from a checkout:
-
-```bash
-go build -o prodmask ./cmd/prodmask
-```
-
-### With Docker
-
-The image `ghcr.io/prodmask/prodmask` holds the same release, for linux/amd64 and linux/arm64. Pin a version, as you would in CI:
+Multi-arch images (`linux/amd64`, `linux/arm64`) are published to GHCR. Pin a version:
 
 ```bash
 docker run --rm ghcr.io/prodmask/prodmask:0.18.1 version
 ```
 
-To reach a database on your own machine:
+### Go
 
-- **Linux:** add `--network host` and use `127.0.0.1` in the DSN. That also reaches a server listening on loopback only. Or add `--add-host host.docker.internal:host-gateway` and use `host.docker.internal`, which reaches only servers listening beyond loopback.
-- **Docker Desktop on macOS or Windows:** use `host.docker.internal` as the host, or turn on host networking (Docker Desktop 4.34 or later, in Settings). This is from Docker's docs, untested here.
-- **A database in the same Compose project:** use its service name as the host.
+Requires Go 1.27 or later. The sole direct dependency is `github.com/go-sql-driver/mysql`:
 
-Pass the password from your shell with `-e PRODMASK_PASSWORD`, so it isn't typed on the command line:
+```bash
+go install github.com/ProdMask/ProdMask/cmd/prodmask@latest
+```
+
+### Prebuilt binaries (Linux, macOS, Windows; amd64 & arm64)
+
+1. Download the archive for your platform and `checksums.txt` from the [releases page](https://github.com/ProdMask/ProdMask/releases).
+2. Verify the archive against `checksums.txt` (replace `linux_amd64` with your archive; on macOS use `shasum -a 256 -c`; on Windows compare with `Get-FileHash`):
+
+   ```bash
+   grep _linux_amd64.tar.gz checksums.txt | sha256sum -c
+   ```
+
+3. Unpack the archive and place `prodmask` on your `PATH`.
+
+## Scan a live database
+
+Pass credentials through `PRODMASK_PASSWORD` so the password stays out of shell history and process listings:
+
+```bash
+PRODMASK_PASSWORD='…' prodmask scan --dsn 'mysql://prodmask_ro@db.internal:3306/shop'
+```
+
+`--dsn` accepts a URL (`mysql://user@host:port/db?tls=true` or `?socket=/path/mysqld.sock`), the Go driver form (`user@tcp(host:3306)/db`), or the `PRODMASK_DSN` environment variable. Session variables in a DSN are ignored and connections always use `utf8mb4`.
+
+On a WordPress, Laravel, or Magento 2 install, `--project` reads plain connection values straight from `wp-config.php`, `.env` (beside `artisan`), or `app/etc/env.php` without executing PHP:
+
+```bash
+prodmask scan --project /var/www/shop
+```
+
+<details>
+<summary>Details: --project config rules and Docker host networking</summary>
+
+**`--project` rules:**
+* Reads plain values only from the config file in the given directory. Refuses dynamic lookups (`getenv()`, Bedrock `env()`, `${VAR}`, or included config files); use `--dsn` for those.
+* For Laravel URL keys (`DATABASE_URL` pre-Laravel 11, `DB_URL` Laravel 11+), `--project` uses a URL key only when both keys or separate `DB_*` keys agree; otherwise it asks for `--dsn`.
+* `--project` does not mix with `--dsn` and ignores `PRODMASK_DSN` and `PRODMASK_PASSWORD`.
+* Prints only the config file name and connection target, never the folder path, password, or socket path.
+* Connects to `localhost` over TCP since PHP's default socket path is unknown to the scanner.
+
+**Scanning a local database from Docker:**
+* **Linux:** add `--network host` and use `127.0.0.1` in the DSN (or `--add-host host.docker.internal:host-gateway` for non-loopback listeners).
+* **macOS / Windows (Docker Desktop):** use `host.docker.internal` as the host, or enable host networking in Docker Desktop settings.
+* **Same Docker Compose project:** use the database service name as the host.
 
 ```bash
 PRODMASK_PASSWORD='…' docker run --rm --network host -e PRODMASK_PASSWORD \
   ghcr.io/prodmask/prodmask:0.18.1 scan --dsn 'mysql://prodmask_ro@127.0.0.1:3306/shop'
 ```
 
-The report goes to standard output. For a file, mount a folder at `/work` and, on Linux, run as yourself so the file is yours:
+To write a report file from Docker on Linux:
 
 ```bash
 docker run --rm --network host -e PRODMASK_PASSWORD --user "$(id -u):$(id -g)" -v "$PWD:/work" \
@@ -101,86 +157,100 @@ docker run --rm --network host -e PRODMASK_PASSWORD --user "$(id -u):$(id -g)" -
   --format markdown --out report.md
 ```
 
+</details>
 
-## Use
+## Give a coding agent the database (`prodmask mcp`)
 
-```bash
-PRODMASK_PASSWORD='…' prodmask scan --dsn 'mysql://prodmask_ro@db.internal:3306/shop'
-```
+`prodmask mcp` runs a local stdio Model Context Protocol server for coding agents and MCP-compatible environments. It exposes four read-only tools (`about`, `list_tables`, `describe_table`, `query`) protected by four safety layers:
 
-The DSN can be a URL (`mysql://user:pass@host:port/db?tls=true`, or `?socket=/path/mysqld.sock` for a socket) or the Go driver form (`user:pass@tcp(host:3306)/db`). The `PRODMASK_DSN` environment variable works too. Keep the password in `PRODMASK_PASSWORD` rather than in the DSN, so it stays out of shell history. Session variables in a DSN are ignored, and a warning names them, or only counts any whose names aren't plain words; the connection always uses utf8mb4.
+1. Every statement is verified to be a single read before it reaches the server.
+2. Logins with write or administrative privileges are refused (`prodmask mcp --check` tests a login and exits `0` if safe or `3` if refused).
+3. Queries run inside a read-only session with server-side time limits and row ceilings.
+4. Personal data and secrets are replaced with deterministic tokens (for example, `[email 3f9a1c2b7d4e]`) before rows reach the model, and values are withheld from tables changed after MCP read them or indirect key/value reads.
 
-On a WordPress, Laravel or Magento install, `--project` reads the database settings from the app's own config instead:
-
-```bash
-prodmask scan --project /var/www/shop
-```
-
-- **What it reads:** `wp-config.php`, Laravel's `.env` (beside `artisan`) or Magento's `app/etc/env.php`, in that folder only. It never runs PHP and takes plain values only.
-- **What it refuses, by design:** settings that come from somewhere else, such as `getenv()`, Bedrock's `env()`, `${VAR}` in `.env`, or another file the config includes, as DDEV's WordPress setup does. Those keep `--dsn`.
-- **Laravel's URL keys:** a `config/database.php` from before Laravel 11 reads `DATABASE_URL`, and one from Laravel 11 on reads `DB_URL`. The scan reads a URL key only when the app would connect the same way with either: both keys set alike, or one beside separate `DB_*` keys that say the same. Otherwise it asks for `--dsn`.
-- **Precedence:** `--project` and `--dsn` don't mix. `--project` ignores `PRODMASK_DSN` and `PRODMASK_PASSWORD`, and says so.
-- **What it prints:** the config's file name and where it connects, never the folder, the password, a socket's path or anything else from the file.
-- **`localhost`:** PHP reaches it through a socket whose path the scan can't know, so the scan uses TCP to `localhost` and says so.
-- **Limits:** the scan reads the file as written. The app can still get other settings from a real environment variable, such as `APP_ENV` naming another `.env` file or Magento's `MAGENTO_DC_` variables; from its own code, such as a Laravel `config/database.php` that reads other keys; from Laravel's config cache; or from a WordPress database drop-in, `wp-content/db.php`. The scan warns about the cache, and about a `wp-content/db.php` in the folder given to `--project`, and always names the database it connects to, so check that line.
-- **TLS:** like a DSN without `?tls=true`, `--project` doesn't encrypt the connection. For an encrypted, verified connection, pass `--dsn` with `?tls=true`.
-
-With no DSN at all, the scan names a config it finds in the current folder.
-
-| Flag | Default | |
-|---|---|---|
-| `--project` | | read the database settings from the app's config in this folder, instead of `--dsn` |
-| `--dump` | | read this SQL dump file, plain or gzip, instead of a database (see [Check a dump file](#check-a-dump-file)) |
-| `--database` | | with `--dump`: the database to scan, when the file holds several |
-| `--format` | `text` | `text`, `markdown` or `json` |
-| `--out` | stdout | write the report to a file |
-| `--config-out` | | also write a starter masking config, `prodmask.yml` |
-| `--fail-on` | `none` | exit with status 3 if anything at this severity or above is found: `low`, `medium`, `high` or `critical` |
-| `--preset` | `auto` | `none`, `wordpress`, `woocommerce`, `magento2` or `laravel` |
-| `--sample-rows` | 300 | rows sampled per table |
-| `--meta-sample-rows` | 3000 | rows sampled from a key/value table such as `wp_postmeta` that is too big to read whole (see below) |
-| `--no-samples` | | judge column names only and sample no rows; the platform checks still read settings rows, unless `--preset none` |
-| `--timeout` | `10s` | server-side limit for each statement |
-| `--verbose` | | also list low-confidence matches and inferred relationships, and the evidence, kinds of data and side-effect sentences the report otherwise shortens |
-
-Exit status: 0 done, 1 error, 2 bad usage, 3 found something at or above `--fail-on`.
-
-In CI, scan the database your staging copy came from, or the copy itself, and fail the build when it still holds personal data:
+Verify your read-only login, then add the stdio server to your coding agent or editor's user-level MCP configuration:
 
 ```bash
-prodmask scan --dsn "$STAGING_DSN" --fail-on high --format markdown --out prodmask-report.md
+PRODMASK_PASSWORD='…' prodmask mcp --check --dsn 'mysql://agent@db.internal:3306/shop'
 ```
 
-With `--fail-on high`, the build fails on a high or critical finding, such as a column of customer emails or a live API key, and passes on medium and low ones, such as a test-mode key. A new version can find more, or rate a finding higher, so a build that passed may fail after an upgrade. [CHANGELOG.md](CHANGELOG.md) lists each change.
+```json
+{
+  "mcpServers": {
+    "prodmask": {
+      "command": "prodmask",
+      "args": ["mcp"],
+      "env": {
+        "PRODMASK_DSN": "mysql://agent@db.internal:3306/shop",
+        "PRODMASK_PASSWORD": "…"
+      }
+    }
+  }
+}
+```
+
+Or run over Docker:
+
+```bash
+docker run --rm -i -e PRODMASK_DSN -e PRODMASK_PASSWORD ghcr.io/prodmask/prodmask:0.18.1 mcp
+```
+
+If you are pointing an agent at a database already masked by ProdMask Pro, pass `--copy` instead so the agent reads the masked values directly. See [docs/coding-agents.md](docs/coding-agents.md) for client setup examples, limits, and exact login requirements.
+
+## Check a dump file (`--dump`)
+
+`scan`, `leak-check hash`, and `leak-check compare` all accept `--dump FILE` to inspect SQL dump files with no database server required, directly after `mysqldump`, `mariadb-dump`, `gdpr-dump`, or `myanon`:
+
+```bash
+prodmask scan --dump staging.sql
+```
+
+**Gating a masked dump in CI:** `prodmask scan` checks data *shapes*, and a realistic fake email still looks like an email. To gate a masked dump in CI, run `leak-check compare --dump` instead so the check verifies that no sampled *real* production values survived masking.
+
+See [docs/dump-check.md](docs/dump-check.md) for pipeline examples with `mysqldump`, `gdpr-dump`, and `myanon`, exit statuses, and what dump checks cannot prove.
+
+## Check a staging database for real values (`prodmask leak-check`)
+
+`prodmask leak-check` checks whether a staging database (or dump) still contains a sample of real customer values from production. Your key never leaves your infrastructure, and the report prints counts per column, never values.
+
+```bash
+# 1. Generate a key (keep leak.key and the hash file out of git; treat the hash file as personal data)
+prodmask leak-check key --out leak.key
+
+# 2. Sample flagged columns on production and write keyed hashes
+PRODMASK_PASSWORD='…' prodmask leak-check hash \
+  --dsn 'mysql://prodmask_ro@prod.internal:3306/shop' \
+  --key-file leak.key \
+  --out shop.leakhashes.json
+
+# 3. Scan those columns in full on staging (or pass --dump staging.sql)
+PRODMASK_PASSWORD='…' prodmask leak-check compare \
+  --dsn 'mysql://prodmask_ro@staging.internal:3306/shop' \
+  --key-file leak.key \
+  --hashes shop.leakhashes.json \
+  --fail-on high
+```
+
+A zero count is not proof that no real values remain: only a sample is hashed, and only high-entropy categories unlikely to match by chance are checked (emails, phone numbers, IBANs, national/tax IDs, payment tokens, password hashes, and secrets, not names or street addresses). See [docs/leak-check.md](docs/leak-check.md) for odds, costs, exit codes, and data protection notes.
+
+## CI integration
 
 ### GitHub Actions
 
-The action runs the same scan in a workflow. Pin it to a release:
-
-```yaml
-- uses: ProdMask/ProdMask@v0.18.1
-  with:
-    dsn: ${{ secrets.STAGING_DSN }}
-    password: ${{ secrets.STAGING_DB_PASSWORD }}
-    fail-on: high
-```
-
-- **What it runs:** it downloads that release and checks it against `checksums.txt`. It fails the step on a finding at or above `fail-on`, which defaults to `high`.
-- **Your credentials:** the DSN and password reach prodmask through its environment, never a command line.
-- **What the log shows:** only prodmask's own lines. The Markdown report goes to the file named by the step's `report` output.
-
-**The job summary:**
-- In a private repository, the report also becomes the job summary.
-- In a public one it doesn't, since anyone can read a public repository's summaries, and the report names your tables and columns.
-- `summary: true` writes one anyway.
-
-To keep the report when a job in a private repository fails, upload it:
+Pin the action to a release tag. It downloads that release, verifies it against `checksums.txt`, passes credentials strictly via environment variables, and fails on findings at or above `fail-on` (default: `high`):
 
 ```yaml
 - uses: ProdMask/ProdMask@v0.18.1
   id: prodmask
   with:
     dsn: ${{ secrets.STAGING_DSN }}
+    password: ${{ secrets.STAGING_DB_PASSWORD }}
+    fail-on: high
+```
+
+In a **private** repository, the Markdown report is written to the job summary automatically and can be uploaded as an artifact:
+
+```yaml
 - uses: actions/upload-artifact@v7
   if: always()
   with:
@@ -188,14 +258,15 @@ To keep the report when a job in a private repository fails, upload it:
     path: ${{ steps.prodmask.outputs.report }}
 ```
 
-Anyone can download a public repository's artifacts too, so leave this step out there.
+In a **public** repository, job summaries are suppressed by default (and you should omit artifact uploads) because reports name your tables and columns.
 
-- **Inputs:** `dsn` (required), `password`, `fail-on`, `preset`, `report`, `summary` (`auto`, `true` or `false`) and `version`.
-- **Outputs:** `report`, `exit-code` and `summary-written`.
+**Inputs:** `dsn` (required), `password`, `fail-on`, `preset`, `report`, `summary` (`auto`, `true`, `false`), `version`.
+**Outputs:** `report`, `exit-code`, `summary-written`.
 
-### Other CI systems
+<details>
+<summary>Other CI systems (GitLab CI, generic Docker runners)</summary>
 
-The image also works as a job image, wherever a job runs its steps through a shell. GitLab CI needs its entrypoint cleared (untested here). Set `PRODMASK_DSN` and `PRODMASK_PASSWORD` as masked CI/CD variables; prodmask reads both, so neither is on a command line:
+Set `PRODMASK_DSN` and `PRODMASK_PASSWORD` as masked CI/CD variables:
 
 ```yaml
 prodmask:
@@ -206,177 +277,70 @@ prodmask:
     - prodmask scan --fail-on high
 ```
 
-## Check a staging database for real values
+</details>
 
-`prodmask leak-check` checks your staging database for a sample of real customer values from production. Your key stays with you, and the report shows counts, never values.
+## How it stays safe on production
 
-```bash
-prodmask leak-check key --out leak.key
-```
+* **Read-only by construction:** Beyond fixed driver startup statements, every query is checked to be a read before it is sent. Use a read-only database user anyway so the server enforces it too.
+* **Session and query limits:** Uses a single read-only session (`transaction_read_only`) in autocommit mode, a 5-second `lock_wait_timeout`, `sql_big_selects` enabled, a server-side statement timeout (`max_statement_time` on MariaDB, `max_execution_time` on MySQL, default `10s`), and server-side text truncation at 4,096 characters (65,536 for settings).
+* **Bounded sampling:** Reads up to 300 rows per table (and for key/value tables such as `wp_postmeta`, reads whole only if small, otherwise up to 20 rows per key or a 3,000-row sample).
+* **No value leakage:** Reports contain table/column/key names, counts, and categories, never sampled values.
+* **Process hardening:** On Linux, `internal/harden` keeps sensitive process memory (such as DSN passwords and sampled rows) out of core dumps and out of reach of other processes under the same OS user.
+* **Zero outbound traffic:** Connects only to the database you specify. No telemetry, no update checks, no vendor account.
 
-```bash
-PRODMASK_PASSWORD='…' prodmask leak-check hash --dsn 'mysql://prodmask_ro@prod.internal:3306/shop' --key-file leak.key --out shop.leakhashes.json
-```
+<details>
+<summary>Details: query behavior and read-only database user</summary>
 
-```bash
-PRODMASK_PASSWORD='…' prodmask leak-check compare --dsn 'mysql://prodmask_ro@staging.internal:3306/shop' --key-file leak.key --hashes shop.leakhashes.json --fail-on high
-```
+* Every sampling query is a `SELECT` with a `LIMIT`, ordered by primary key where present (key/value lookups use a `LIMIT` per key).
+* Binary columns are skipped, except binary columns of up to 16 bytes named like IP addresses (read as hex in the same sampling query, decoded in memory, and never printed).
+* Row counts come from `information_schema` estimates.
+* Key/value tables up to 20,000 rows and 32 MB are read once; larger indexed tables list keys (up to 256 MB for prefix-indexed tables) and sample up to 20 rows per key, capped at 3,000 keys and 32 MB per table (30,000 keys, 256 MB of values, and 1 GB of full-scan listings/passes overall).
 
-The first step samples the columns `scan` flags on production and writes keyed hashes. Treat that file as personal data. The second reads those columns whole on staging, so it belongs on staging, and reports per column how many sampled values turned up.
-
-A zero isn't proof that none are there. Only a sample is looked for, and only kinds unlikely to match by chance: email addresses, phone numbers, IBANs, national and tax IDs, payment tokens, password hashes and secrets, not names or street addresses. See [docs/leak-check.md](docs/leak-check.md) for the odds, the costs, the exit statuses and the data protection notes.
-
-## Give a coding agent the database
-
-`prodmask mcp` lets a coding agent read one database through prodmask's checks, over the Model Context Protocol. Claude Code, Cursor, Codex and Copilot's coding agent can all start it. Every statement must be one read, and it runs in a read-only session with row and time limits. A login that can change the database or the server is refused. The personal data and secrets prodmask recognises are replaced by tokens; what it doesn't recognise shows as stored.
-
-```bash
-claude mcp add prodmask --env PRODMASK_DSN='mysql://agent:…@127.0.0.1:3306/shop_copy' -- prodmask mcp --copy
-```
-
-Give the agent a login of its own that can only read, and point it at a prodmask Pro copy if you can: with `--copy`, a checked copy shows its masked values as stored. See [docs/coding-agents.md](docs/coding-agents.md) for what it does and doesn't catch, the limits, and the setup for each client.
-
-## Check a dump file
-
-`prodmask scan --dump` reads a SQL dump file, plain or gzip, in place of a database, and reports what a scan would find in it. Run it on the file your masking tool wrote, before the file goes anywhere. It needs no server.
-
-```bash
-prodmask scan --dump shop-masked.sql.gz
-```
-
-A finding is a shape: a masked value can look the same as a real one, and only a sample of rows is judged. So gate a masked dump on what it still holds, not on its shapes. The leak check counts the real production values the dump still has, of the kinds it checks, with a hash file made from production (see [Check a staging database for real values](#check-a-staging-database-for-real-values)):
-
-```bash
-prodmask leak-check compare --dump shop-masked.sql.gz --key-file leak.key --hashes shop.leakhashes.json --fail-on high
-```
-
-The scan lists the statements the reader couldn't read, and such a statement fails its `--fail-on`. See [docs/dump-check.md](docs/dump-check.md) for what it can't tell you, how to run it after `mysqldump`, gdpr-dump and myanon, and the exit statuses.
-
-## Check an evidence report
-
-prodmask Pro can sign a report of each copy it makes. `prodmask evidence verify` checks one, with no database, licence or network:
-
-```bash
-prodmask evidence verify --key customer.pub prodmask-evidence-20261201-100000-abcdefghij23.json
-```
-
-It checks that the report was signed with the key you give, that the file hasn't changed since, and with `--dump FILE` that a dump is the one the report names. A pass shows who holds the key that signed the file, not that prodmask computed the report. `ssh-keygen -Y verify` checks the same signature. See [docs/evidence.md](docs/evidence.md).
-
-## What it does to your database
-
-`prodmask scan` is built to be safe to run against production:
-
-- **Session settings:**
-  - one connection with a read-only session (`transaction_read_only`) in autocommit mode, so no snapshot or lock outlives a statement;
-  - `lock_wait_timeout` of 5 seconds, so it never queues behind a schema change;
-  - `sql_big_selects` on, so a low `max_join_size` on the server doesn't refuse its reads;
-  - a server-side statement timeout (`max_statement_time` on MariaDB, `max_execution_time` on MySQL).
-- **Queries:**
-  - every sampling query is a `SELECT` with a `LIMIT`, ordered by primary key where there is one; key/value lookups (below) have a `LIMIT` per key instead;
-  - text values are cut to 4,096 characters on the server, and settings to 65,536;
-  - binary columns are skipped, except binary columns of up to 16 bytes named like IP addresses: those are read as hex in the same sampling query and decoded in memory, and their values are never shown;
-  - row counts come from `information_schema` estimates.
-- **Key/value tables** (`wp_options`, `wp_postmeta`, Magento EAV and the like) are read key by key where they can be, so a key on only a few rows is still seen:
-  - **Small tables:** a table of up to 20,000 rows and 32 MB is read once.
-  - **Larger tables:** when its key column is indexed and the server enforces the statement timeout, a larger table has its keys listed with one `SELECT DISTINCT`. Up to 20 rows per key are then read with indexed lookups, alongside the usual sample of 3,000 rows.
-    - **Prefix indexes:** a table indexed only on a prefix of its key column, as WordPress meta tables are, needs a full scan to list its keys. It's listed only up to 256 MB.
-  - **Bigger tables**, and tables whose keys can't be listed, are sampled, 3,000 rows each, plus lookups for the keys the platform presets know. Without an index on the key column, those lookups are one pass over the table, run only when the table is small or the server enforces the statement timeout.
-  - **Budgets:** a scan looks up at most 3,000 keys and reads at most 32 MB of values per table, and 30,000 keys, 256 MB of values and 1 GB of full-scan listings and passes in all, the main site's tables first.
-  - **What's left out:** keys past these limits, or past the first 200,000 of a table, are judged by name only, and a warning says so. In a sampled table, keys outside the sample that no preset knows aren't seen.
-  - **Without a preset,** a table counts as a key/value table when it has one of these shapes. It's then read the same way: whole, by listing and looking up its keys, or from a 3,000-row window when it's too large for both.
-    - `key`/`value`, `meta_key`/`meta_value`, `option_name`/`option_value`, `setting_key`/`setting_value` or `config_key`/`config_value`;
-    - `name`/`value`, `path`/`value` or `param`/`value`, when the table's name has a settings word such as `settings` or `options`;
-    - any `X_key` beside an `X_value`;
-    - an `X_name` beside a text `X_value`, when X names settings or fields, as in `setting_name` or `field_name`, or when the table's name has a settings word.
-
-    An X that names people (`member_name`, `user_key`) or data (`customer_name`, `license_key`) keeps the table plain. Except for the shapes that need a settings word, the keys must read as identifiers or labels. Keys with a space that don't read as labels may be names. This check runs before any key is looked up:
-    - a table keyed by people's names is judged as a plain table instead. Unless it's a translation table, or the column has a finding of its own, its key column gets a low-confidence finding: the starter config suggests hashing it, commented out;
-    - the other keys that may be names are shown as `(key hidden)`.
-- **Small extra checks:**
-  - a few queries on indexed columns look for pending jobs, active webhooks, scheduled WordPress events, plugin email settings and Contact Form 7 forms;
-  - some lookups (`IN` lists of up to 100 sampled IDs) verify inferred relationships.
-
-Give it a user that can only read:
+Create a dedicated read-only user:
 
 ```sql
 CREATE USER 'prodmask_ro'@'%' IDENTIFIED BY '…';
 GRANT SELECT, SHOW VIEW ON shop.* TO 'prodmask_ro'@'%';
 ```
 
-The report warns when the user it runs as could change the database.
+The report warns when the login can modify the database.
 
-`prodmask leak-check` uses the same read-only session. Its `hash` step reads about ten times what `scan` reads from each flagged table. Its `compare` step reads whole columns, so it's for staging, never production. [docs/leak-check.md](docs/leak-check.md) has the details.
+</details>
 
-## What counts as a credential
+## Verify signed evidence reports
 
-- **A key in an `Authorization: Basic` credential:** the credential is decoded, and its user and password are read for the known key formats. A key sent as either, as Stripe's `curl -u sk_live_…:` sends it, is reported as that key with its live or test mode, whatever the other part holds. If a real password comes with it, that's reported as well.
-- **A password with no key in it** is critical, unless it reads as an example: a placeholder word such as `password`, one character repeated, a value that starts with `$`, `%`, `{`, `[` or `<`, or the user's own name, as in `admin:admin`.
-- **An empty or missing password:** the credential is critical only if its user reads as a random key: a part of 16 or more characters, with two kinds of character and 10 distinct ones, and no spaces, `@` or dots. `deploybot:` doesn't count.
-- **A password in a URL** follows the same rule for examples, read after its percent-escapes, and doesn't count at a host reserved for examples. The host can be a name, a bracketed IPv6 address, a template such as `${DB_HOST}`, or empty, as in socket URLs. In a list of hosts, only the first is judged. A user or password can hold an `@`, written plainly or as `%40`, so each `@` before the path may be the one that ends the password, and it counts if any of those readings does: an address after the URL, such as `,ops@example.com`, doesn't make the URL an example. The scheme can have capitals or an underscore, and the user can be any length.
-- **A password that holds a `/`, `?`, `#` or one `'`** counts too, as in `mysql://app:…/…@db/shop`, since some parsers take one. Those bytes end a URL for most, so such a password isn't read if the text before the first of them reads as a port, if the user reads as a host, with a dot and no `@`, or if the password holds a colon or a `%40`, or ends in one of them. In a web link or a repository's URL, such as `https://` or `git+ssh://`, only a `'` can be part of a password.
-- **A Go driver's DSN** reads as a URL, with or without a scheme, as in `app:…@tcp(db:3306)/shop`. The password runs from the first colon to the `@` before `tcp(`, `tcp4(`, `tcp6(`, `unix(`, or a bracket that holds a port and closes before a `/`, and the host is the address in the brackets. Text can come before a DSN, so a label such as `dsn:`, or a port or a time, isn't read as its user or password.
-
-What doesn't count stays out of the report, though it may be a working credential. The span finders in `pkg/detect` still find it, with the detail `placeholder`, for tools that clear credentials rather than count them. A Basic credential that doesn't decode to ASCII text is read only if it holds a key.
-
-## Starter config
-
-`--config-out prodmask.yml` turns the findings into a starting point for masking:
-
-- a strategy per column, meta key or JSON path (`fake_email`, `fake_phone`, `hash`, `null`, …), with a different one for some rows where a platform needs it, such as the WooCommerce orders among WordPress posts;
-- `hash` instead of `null` or `empty` in a column with a unique index, where those would give every row the same value, with a comment that says why;
-- `hash` instead of a fake that can't fit its column, or that has too few different values for a unique one, with a comment that says why;
-- one rule per family of keys, written as a pattern such as `"um_cache_userdata_*": delete`, where `*` stands for the part that varies. Caches the platform rebuilds get `delete`.
-- a `name:` rule beside `mask:` when the key names themselves hold personal data;
-- tables to empty;
-- the inferred relationships;
-- the settings to neutralise.
-
-Weak matches appear commented out, and so do suggestions such as emptying a table that looks like a cache. So does the rule for a unique column of 3 characters or fewer where a `hash` or a fake can't keep the values apart: prodmask Pro chooses that rule, so leave the line commented. Keys shown as `(key hidden)` get no rule, since no rule could name them without printing them; a comment says what they hold. The file's header explains patterns and paths, and [docs/config.md](docs/config.md) describes every section, including the ones prodmask Pro reads. Review every line: the config is a starting point, not a guarantee.
-
-## Development
+Check evidence reports signed by ProdMask Pro offline:
 
 ```bash
-go test ./...
+prodmask evidence verify --key customer.pub prodmask-evidence-20261201-100000-abcdefghij23.json
 ```
 
-The integration tests build fake WordPress/WooCommerce, Magento 2 and Laravel databases, plus a generic schema no preset knows, and scan them. They run when `PRODMASK_TEST_DSN` points at a server where the user can create databases:
-
-```bash
-PRODMASK_TEST_DSN='root:…@tcp(127.0.0.1:3306)/' go test ./...
-```
-
-With `PRODMASK_TEST_REQUIRE_ALL=1` as well (any value but `0` counts), a test that needs a server fails instead of skipping when `PRODMASK_TEST_DSN` isn't set.
-
-Their findings and side effects are compared with the golden files in `pkg/scan/testdata`. After a deliberate change, rewrite them with `go test ./pkg/scan -update`, with `PRODMASK_TEST_DSN` set, and review the diff line by line. The reports have golden files of their own in `pkg/report/testdata`, which `go test ./pkg/report -update` rewrites with no server.
-
-The scanner engine lives in importable packages under `github.com/ProdMask/ProdMask/pkg/...`. The command line is `pkg/cli`, which other builds can add commands to; `cmd/prodmask` is a thin main on top.
-
-All fixture data is invented:
-
-- phone numbers come from the 555-01xx fiction range;
-- IP addresses come from the documentation ranges;
-- secret-shaped test strings are assembled at run time.
+See [docs/evidence.md](docs/evidence.md) for verification flags and public key handling.
 
 ## prodmask Pro
 
-The scanner is free and stays open source. prodmask Pro is a separate paid product that:
+Everything in this repository (`scan`, `--dump`, `leak-check`, `mcp`, `evidence verify`, and the GitHub Action) is free and open source under the Apache-2.0 license.
 
-- makes copies with the real shape and fake customers;
-- switches off the settings that let staging email or charge anyone;
-- checks the result.
+If you also want automated masked staging copies with consistent fake customers across tables, live side-effect neutralizers, fail-closed schema-drift CI gates, and signed evidence reports, see [prodmask.com](https://prodmask.com/).
 
-Text and Markdown reports end with one line about it. See [prodmask.com](https://prodmask.com).
+### Pro release verification key
 
-Pro's downloads are signed with minisign. Before you run one, check the release's `checksums.txt` against this key, the release key, whose key ID is `1B96620872FA537D`, and then your archive against `checksums.txt`, as [Install](#install) does:
+Pro release checksum files are signed with minisign (key ID `1B96620872FA537D`):
+
+```text
+RWR9U/pyCGKWG6WkijsA6H8HDQghEFq7ix9bA4IdyMS9BsGbA9ctqOuP
+```
+
+Verify `checksums.txt` against this key, then verify your archive against `checksums.txt` as in [Install](#install):
 
 ```bash
 minisign -Vm checksums.txt -P RWR9U/pyCGKWG6WkijsA6H8HDQghEFq7ix9bA4IdyMS9BsGbA9ctqOuP
 ```
 
-## Security
+See the [install and verify guide](https://prodmask.com/docs/install) for verification commands.
 
-Report a security issue privately, as [SECURITY.md](SECURITY.md) explains, not in a public issue.
+## Security & changelog
 
-## License
-
-Apache License 2.0; see [LICENSE](LICENSE) and [NOTICE](NOTICE).
+* **Security issues:** Report vulnerabilities privately following [SECURITY.md](SECURITY.md) (do not open a public issue or include real database values).
+* **Changes & upgrade notes:** New versions can detect more findings or adjust severities; see [CHANGELOG.md](CHANGELOG.md) before upgrading pinned CI jobs.
+* **License:** [Apache-2.0](LICENSE) (see also [NOTICE](NOTICE)).
