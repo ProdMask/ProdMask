@@ -1,0 +1,40 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.ProdMask/prodmask",
+  "title": "ProdMask MySQL & MariaDB MCP Server",
+  "description": "Read-only MySQL/MariaDB MCP server with 4-layer write blocks and inline PII tokenization.",
+  "repository": {
+    "url": "https://github.com/ProdMask/ProdMask",
+    "source": "github"
+  },
+  "version": "0.18.1",
+  "packages": [
+    {
+      "registryType": "oci",
+      "identifier": "ghcr.io/prodmask/prodmask:0.18.1",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp"
+        }
+      ],
+      "environmentVariables": [
+        {
+          "name": "PRODMASK_DSN",
+          "description": "Read-only MySQL or MariaDB DSN (mysql://user@host:3306/db)",
+          "isRequired": true,
+          "isSecret": false
+        },
+        {
+          "name": "PRODMASK_PASSWORD",
+          "description": "Database password for the read-only login",
+          "isRequired": false,
+          "isSecret": true
+        }
+      ]
+    }
+  ]
+}

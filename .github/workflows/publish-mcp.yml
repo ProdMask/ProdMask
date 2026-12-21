@@ -1,0 +1,33 @@
+name: publish-mcp
+
+# Publishes server.json to the Official MCP Registry (registry.modelcontextprotocol.io)
+# using GitHub Actions OIDC (required for GitHub organization namespaces).
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install mcp-publisher
+        run: |
+          set -euo pipefail
+          curl --fail --location --silent --show-error \
+            --output "$RUNNER_TEMP/mcp-publisher.tar.gz" \
+            "https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_linux_amd64.tar.gz"
+          tar -xzf "$RUNNER_TEMP/mcp-publisher.tar.gz" -C "$RUNNER_TEMP" mcp-publisher
+          chmod +x "$RUNNER_TEMP/mcp-publisher"
+      - name: Validate server.json
+        run: "$RUNNER_TEMP/mcp-publisher" validate
+      - name: Log in with GitHub OIDC
+        run: "$RUNNER_TEMP/mcp-publisher" login github-oidc
+      - name: Publish to Official MCP Registry
+        run: "$RUNNER_TEMP/mcp-publisher" publish
