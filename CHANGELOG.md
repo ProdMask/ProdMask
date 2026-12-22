@@ -32,6 +32,8 @@ For a file cut on purpose, such as one piece of a split dump, `--fail-except "th
 
 `scan --dump` and `leak-check` read the dumps of `mariadb-dump` 10.5.25, 10.6.18, 10.11.8, 11.0.6, 11.1.5, 11.2.4, 11.4.2, 11.5.1 and 11.6.0. They refused them as not a dump, because the first line those releases write was taken for a client command. So a check that ended with status 1 on such a file now gives its result.
 
+A product's barcode, 13 digits written together with no other number beside them, is no longer read as a card number. About one in ten of those that start with 4, such as Germany's and Japan's, passed for one of Visa's old 13-digit numbers. So a text that mentions such a barcode no longer gets a finding for it, nor does a column where at least half of the values are such barcodes, and a column named for card numbers that holds barcodes, such as a loyalty card's, falls from critical to low: a `--fail-on` gate that failed on one may pass. `prodmask mcp` shows them. About one in ten of Visa's old numbers ends in a barcode's check digit too, and is no longer found when its 13 digits are written together.
+
 ## v0.18.2
 
 `prodmask scan` warns about a table whose columns the server doesn't list, such as one the login can't read, and `leak-check hash` leaves that table out as not read. So a `compare --fail-on` gate that passed may fail.

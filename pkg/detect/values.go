@@ -246,7 +246,9 @@ var testCards = words("4242424242424242 4000056655665556 4111111111111111 401288
 
 // cardNumber reports whether s is a payment card number: 13 to 19 digits
 // (spaces and dashes allowed), a valid Luhn checksum and a known card
-// network prefix. test reports a published test number.
+// network prefix, and not a product's barcode (ean13). Only digits written
+// together count as a barcode: a card's number is often written in groups.
+// test reports a published test number.
 func cardNumber(s string) (ok, test bool) {
 	var d []byte
 	for i := 0; i < len(s); i++ {
@@ -258,10 +260,22 @@ func cardNumber(s string) (ok, test bool) {
 			return false, false
 		}
 	}
-	if len(d) < 13 || len(d) > 19 || allSame(d) || !luhn(d) || !cardNetwork(d) {
+	if len(d) < 13 || len(d) > 19 || allSame(d) || !luhn(d) || !cardNetwork(d) || len(d) == len(s) && ean13(d) {
 		return false, false
 	}
 	return true, testCards[string(d)]
+}
+
+// ean13 reports whether a number is a product's barcode: 13 digits, the last
+// one the check digit of the twelve before it. A tenth of the barcodes that
+// start with 4, such as Germany's and Japan's, would otherwise read as one of
+// Visa's old 13-digit cards.
+func ean13(d []byte) bool {
+	sum := 0
+	for i, c := range d {
+		sum += int(c-'0') * (1 + 2*(i%2))
+	}
+	return len(d) == 13 && sum%10 == 0
 }
 
 func containsCard(s string) bool {
