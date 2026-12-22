@@ -335,14 +335,14 @@ jobs:
         run: docker compose up -d --wait
       - name: Scan it with the action pinned to its tag
         id: tag
-        uses: ProdMask/ProdMask@v0.18.1
+        uses: ProdMask/ProdMask@v0.18.2
         with:
           dsn: mysql://prodmask_ro@127.0.0.1:3399/shop
           password: demo
           fail-on: none
       - name: Scan it with the action pinned to the tag's commit
         id: sha
-        uses: ProdMask/ProdMask@af5ef55c982ef6e91a7c923365cf22c5a45291e5 # v0.18.1
+        uses: ProdMask/ProdMask@38dea14eb608673179cc3ce27c043b70b02d78f0 # v0.18.2
         with:
           dsn: mysql://prodmask_ro@127.0.0.1:3399/shop
           password: demo
