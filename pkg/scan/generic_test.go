@@ -369,3 +369,25 @@ func TestAllPaths(t *testing.T) {
 		}
 	}
 }
+
+// TestLaravelCache: the framework's cache table is judged by its columns,
+// as its preset says, and a table of the same shape without one by its keys.
+func TestLaravelCache(t *testing.T) {
+	cache := &model.Table{Name: "cache", Type: "BASE TABLE", PrimaryKey: []string{"key"}, Columns: []*model.Column{
+		col("key", "varchar"), col("value", "mediumtext"), col("expiration", "int")}}
+	pr := preset.DetectOffline(&model.Schema{Tables: []*model.Table{cache, {Name: "migrations", Type: "BASE TABLE", Columns: []*model.Column{
+		col("id", "int"), col("migration", "varchar"), col("batch", "int")}}}}, "auto", preset.Offline{})
+	if len(pr.Platforms) != 1 || pr.Platforms[0].Name != "laravel" {
+		t.Fatalf("platforms: %+v", pr.Platforms)
+	}
+	if m := KeyValueTable(cache, pr); m != nil {
+		t.Errorf("Laravel's cache is a key/value table: %+v", m)
+	}
+	fs := analyzeColumns(cache, nil, pr, nil, false)
+	if len(fs) != 1 || fs[0].Column != "value" || fs[0].Category != model.CatSessionData {
+		t.Errorf("Laravel's cache: %+v", fs)
+	}
+	if m := KeyValueTable(cache, &preset.Result{}); m == nil || m.Key != "key" {
+		t.Errorf("a cache table without the preset: %+v", m)
+	}
+}

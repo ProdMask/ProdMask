@@ -6,6 +6,8 @@ These are the changes that can change a build's result: findings that appear, go
 
 `prodmask scan` warns about a table whose columns the server doesn't list, such as one the login can't read, and `leak-check hash` leaves that table out as not read. So a `compare --fail-on` gate that passed may fail.
 
+In a Laravel app that keeps its cache in the database, `cache.value` now has a finding, cached application data. The scan used to read that table as key/value and dropped it.
+
 ## v0.18.0
 
 Findings under keys that read as records about people, such as a map keyed by logins, `{"jsmith": {"email": …}, "adoe": {"email": …}}`, show each key as `(key hidden)`, as in `(key hidden).email`, with one finding per path and kind of data, the strongest, so a column can have fewer findings. The starter config writes a note in place of their rules, and `prodmask mcp` replaces those keys in the rows it returns. [docs/config.md](docs/config.md#keys-the-scan-doesnt-show) says which keys hide and which still show. A JSON report saved by v0.17.0 and one saved by this version differ in those paths for the same data, so a script that compares reports across the upgrade sees them change once. The highest severity doesn't change, so neither does a `--fail-on` gate's outcome.

@@ -401,7 +401,7 @@ func genericMeta(t *model.Table, pr *preset.Result) *preset.MetaTable {
 	}
 	for _, pair := range metaPairs {
 		k, v := t.Column(pair[0]), t.Column(pair[1])
-		if v == nil || !sample.Sampleable(v) || !textKey(k) || (vagueKeys[pair[0]] && !settings) {
+		if v == nil || !sample.Sampleable(v) || !textKey(k) || (vagueKeys[pair[0]] && !settings) || hinted(k, v) {
 			continue
 		}
 		return &preset.MetaTable{Key: k.Name, Value: v.Name, Labels: labels, Guard: !vagueKeys[pair[0]]}
