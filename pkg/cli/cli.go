@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/ProdMask/ProdMask/internal/harden"
 )
 
 // Exit statuses. Every build shares them, so a status means the same thing
@@ -154,8 +156,15 @@ func (a *App) Usage() string {
 	return b.String()
 }
 
-// Run runs the command that args select and returns the exit status.
+// protect keeps the process's memory and environment to itself, where the OS
+// can. A test replaces it.
+var protect = harden.Process
+
+// Run runs the command that args select and returns the exit status. Every
+// command may hold a password or rows it read, so the process is protected
+// first.
 func (a *App) Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	protect()
 	if len(args) == 0 {
 		fmt.Fprint(stderr, a.Usage())
 		return ExitUsage

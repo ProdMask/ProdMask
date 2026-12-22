@@ -287,7 +287,7 @@ prodmask:
 * **Session and query limits:** Uses a single read-only session (`transaction_read_only`) in autocommit mode, a 5-second `lock_wait_timeout`, `sql_big_selects` enabled, the server's own `sql_select_limit` lifted in that session, a server-side statement timeout (`max_statement_time` on MariaDB, `max_execution_time` on MySQL, default `10s`), and server-side text truncation at 4,096 characters (65,536 for settings). When that timeout stops the list of tables and columns, as on a server that has only just started, prodmask reads it again, up to 6 times in all.
 * **Bounded sampling:** Reads up to 300 rows per table (and for key/value tables such as `wp_postmeta`, reads whole only if small, otherwise up to 20 rows per key or a 3,000-row sample).
 * **No value leakage:** Reports contain table/column/key names, counts, and categories, never sampled values.
-* **Process hardening:** On Linux, `prodmask mcp` keeps sensitive process memory (such as DSN passwords and sampled rows) out of core dumps and out of reach of other processes under the same OS user.
+* **Process hardening:** On Linux, every command keeps its memory and environment (such as `PRODMASK_PASSWORD` and sampled rows) out of core dumps and away from the user's other processes. A password inside `--dsn` still shows in the process list.
 * **Zero outbound traffic:** Connects only to the database you specify. No telemetry, no update checks, no vendor account.
 
 <details>

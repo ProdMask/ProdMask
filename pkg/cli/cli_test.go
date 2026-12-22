@@ -197,3 +197,30 @@ func TestBuildVersion(t *testing.T) {
 		t.Errorf("unstamped: got %q", got)
 	}
 }
+
+// TestRunProtectsTheProcess checks that App.Run protects the process before
+// anything else, whichever build's command it runs.
+func TestRunProtectsTheProcess(t *testing.T) {
+	var did []string
+	was := protect
+	t.Cleanup(func() { protect = was })
+	protect = func() { did = append(did, "protect") }
+	a := New("1.2.3")
+	a.Register(&Command{Name: "plan", Run: func(context.Context, *Env, []string) int {
+		did = append(did, "plan")
+		return ExitOK
+	}})
+	for _, c := range []struct{ args, want []string }{
+		{[]string{"plan"}, []string{"protect", "plan"}},
+		{[]string{"version"}, []string{"protect"}},
+		{[]string{"help"}, []string{"protect"}},
+		{nil, []string{"protect"}},
+		{[]string{"no-such-command"}, []string{"protect"}},
+	} {
+		did = nil
+		run(a, c.args...)
+		if !slices.Equal(did, c.want) {
+			t.Errorf("prodmask %v: %q, want %q", c.args, did, c.want)
+		}
+	}
+}
