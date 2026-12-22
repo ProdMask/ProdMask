@@ -265,10 +265,13 @@ func (a *agentCheck) variable(k int) error {
 	if s := a.at(k); (s.word("SESSION") || s.word("GLOBAL") || s.word("LOCAL")) && a.at(k+1).is('.') {
 		k += 2
 	}
-	if n := a.at(k); isName(n) && agentVariables[n.text] {
-		return nil
+	switch n := a.at(k); {
+	case !isName(n) || !agentVariables[n.text]:
+		return refuseAgent(fmt.Sprintf("the system variable %s, which prodmask doesn't show; it shows server settings such as @@version and @@sql_mode", shown(n)))
+	case a.at(k + 1).is('.'):
+		return refuseAgent(fmt.Sprintf("a dot after the system variable %s", shown(n)))
 	}
-	return refuseAgent(fmt.Sprintf("the system variable %s, which prodmask doesn't show; it shows server settings such as @@version and @@sql_mode", shown(a.at(k))))
+	return nil
 }
 
 // agentInfoTables are the information_schema tables an agent may read.

@@ -2,6 +2,7 @@ package dbconn
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -559,5 +560,92 @@ func TestAgentNamesTheServerChanges(t *testing.T) {
 				t.Errorf("%s: %q: %v", flavor, q, err)
 			}
 		}
+	}
+}
+
+// lookalikes are the letters Unicode upper-cases to an I or an S that aren't
+// i or s: the servers read a word with one as a name, not as a keyword.
+var lookalikes = strings.NewReplacer("i", "\u0131", "I", "\u0131", "s", "\u017f", "S", "\u017f")
+
+// eachLookalike gives a statement with one of its words written with such
+// letters, for each word that has an i or an s.
+func eachLookalike(t *testing.T, q string, f func(changed, word string, start, end int)) {
+	t.Helper()
+	toks, err := statementTokens(q)
+	if err != nil {
+		return // refused before its words are read
+	}
+	for _, tk := range toks {
+		if word := q[tk.start:tk.end]; tk.kind == tokWord && lookalikes.Replace(word) != word {
+			f(q[:tk.start]+lookalikes.Replace(word)+q[tk.end:], word, tk.start, tk.end)
+		}
+	}
+}
+
+// TestKeywordLetters: a word with a letter such as a dotless i is no keyword,
+// so it lets no call or clause through, and a statement with one reads as one
+// with any other name in its place.
+func TestKeywordLetters(t *testing.T) {
+	words := map[string]bool{}
+	for _, set := range []map[string]bool{parenKeywords, typeNames, notAliases, clauseEnds, fromFunctions, setOpStarts, selectModifiers,
+		wordSet(`WITH DISTINCT IS FIRST LAST LIST EXISTS IN IF LIKE CASE USING AS MATCH AGAINST ANY SOME COLUMNS`)} {
+		for w := range set {
+			words[w] = true
+		}
+	}
+	for _, flavor := range []string{"mysql", "mariadb"} {
+		for w := range words {
+			like := lookalikes.Replace(w)
+			if like == w {
+				continue
+			}
+			for _, q := range []string{"SELECT {" + like + " SLEEP(1)}", "SELECT " + like + " SLEEP(1)", "SELECT " + like + "(1)", "SELECT 1 " + like + " (SLEEP(1))"} {
+				if err := CheckAgentStatement(q, testScope(flavor)); !errors.Is(err, ErrAgentStatement) {
+					t.Errorf("%s: %q: %v, want a refusal", flavor, q, err)
+				}
+			}
+		}
+		const name = "zz9"
+		for _, q := range slices.Concat(agentRefused, agentAllowed) {
+			eachLookalike(t, q, func(changed, word string, start, end int) {
+				got, want := CheckAgentStatement(changed, testScope(flavor)), CheckAgentStatement(q[:start]+name+q[end:], testScope(flavor))
+				if got == nil && want != nil {
+					t.Errorf("%s: %q passes, and with another name for %s it's refused: %v", flavor, changed, word, want)
+				}
+			})
+		}
+	}
+	for _, w := range []string{"w\u0131th", "\u017felect", "\u0250", "\xe4x", "d\u00e9j\u00e0"} {
+		if got := upper(w); len(got) != len(w) || strings.EqualFold(got, "with") || strings.ContainsAny(got, "abcdefghijklmnopqrstuvwxyz") {
+			t.Errorf("upper(%q) = %q", w, got)
+		}
+	}
+}
+
+// TestBrackets: MariaDB's sql_mode MSSQL quotes names with brackets, which
+// can hide what stands between them, so a bracket is only allowed in a string
+// or a name in backticks.
+func TestBrackets(t *testing.T) {
+	for _, q := range []string{"SELECT [a] FROM t", "SELECT 1 AS [x' FROM t]", "SELECT a[1] FROM t", "SELECT ']'], [a] FROM t"} {
+		if err := CheckAgentStatement(q, testScope("mariadb")); !errors.Is(err, ErrAgentStatement) {
+			t.Errorf("%q: %v, want a refusal", q, err)
+		}
+	}
+	for _, q := range []string{"SELECT JSON_EXTRACT(a, '$.items[0]') FROM t", "SELECT a AS `x[1]` FROM t", "SELECT '[a]' FROM t /* [note] */"} {
+		if err := CheckAgentStatement(q, testScope("mariadb")); err != nil {
+			t.Errorf("%q: %v", q, err)
+		}
+	}
+}
+
+// TestVariableDot: a dot after a server variable names nothing prodmask knows.
+func TestVariableDot(t *testing.T) {
+	for _, q := range []string{"SELECT @@version.x", "SELECT @@session.sql_mode.x"} {
+		if err := CheckAgentStatement(q, testScope("mysql")); !errors.Is(err, ErrAgentStatement) || !strings.Contains(err.Error(), "a dot after") {
+			t.Errorf("%q: %v, want a refusal that names the dot", q, err)
+		}
+	}
+	if err := CheckAgentStatement("SELECT @@version, @@session.sql_mode", testScope("mysql")); err != nil {
+		t.Error(err)
 	}
 }

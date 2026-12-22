@@ -289,64 +289,6 @@ func WritePrivileges(grants []string, database string) []string {
 	return out
 }
 
-func splitPrivileges(s string) []string {
-	// Drop column lists such as UPDATE (a, b).
-	var b strings.Builder
-	depth := 0
-	for _, r := range s {
-		switch {
-		case r == '(':
-			depth++
-		case r == ')':
-			if depth > 0 {
-				depth--
-			}
-		case depth == 0:
-			b.WriteRune(r)
-		}
-	}
-	var out []string
-	for _, p := range strings.Split(b.String(), ",") {
-		if p = strings.Join(strings.Fields(p), " "); p != "" {
-			out = append(out, p)
-		}
-	}
-	return out
-}
-
-// grantCovers reports whether a grant target such as *.*, `shop`.* or
-// `shop`.`orders` applies to the database.
-func grantCovers(target, database string) bool {
-	upper := strings.ToUpper(target)
-	for _, kw := range []string{"TABLE ", "PROCEDURE ", "FUNCTION ", "PACKAGE BODY ", "PACKAGE "} {
-		if strings.HasPrefix(upper, kw) {
-			target = strings.TrimSpace(target[len(kw):])
-			break
-		}
-	}
-	var db string
-	if strings.HasPrefix(target, "`") {
-		end := 1
-		for end < len(target) {
-			if target[end] == '`' {
-				if end+1 < len(target) && target[end+1] == '`' {
-					end += 2
-					continue
-				}
-				break
-			}
-			end++
-		}
-		db = strings.ReplaceAll(target[1:min(end, len(target))], "``", "`")
-	} else {
-		db, _, _ = strings.Cut(target, ".")
-	}
-	if db == "*" {
-		return true
-	}
-	return grantPattern(db).MatchString(database)
-}
-
 // grantPattern turns a database name from a grant into a regexp: % matches
 // any run of characters, _ matches one, and a backslash escapes either.
 func grantPattern(name string) *regexp.Regexp {

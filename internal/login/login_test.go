@@ -58,6 +58,21 @@ func TestClassify(t *testing.T) {
 		{"SHOW CREATE ROUTINE isn't served (MariaDB)", "shop", nil, []string{"GRANT SELECT, SHOW CREATE ROUTINE ON `shop`.* TO `u`@`%`"}, true},
 		{"a role WITH ADMIN OPTION", "shop", nil, []string{"GRANT SELECT ON `shop`.* TO `u`@`%`", "GRANT `r1`@`%` TO `u`@`%` WITH ADMIN OPTION"}, true},
 		{"grant option on the mysql schema", "shop", nil, []string{"GRANT SELECT ON `shop`.* TO `u`@`%`", "GRANT SELECT ON `mysql`.* TO `u`@`%` WITH GRANT OPTION"}, true},
+		// Names in double quotes, as SHOW GRANTS gives them where sql_mode
+		// holds ANSI_QUOTES, and names that hold the line's own signs.
+		{"double quotes, select only", "shop", nil, []string{`GRANT USAGE ON *.* TO "p"@"%"`, `GRANT SELECT, SHOW VIEW ON "shop".* TO "p"@"%"`}, false},
+		{"double quotes, insert", "shop", nil, []string{`GRANT USAGE ON *.* TO "u"@"%"`, `GRANT SELECT, INSERT, DROP ON "shop".* TO "u"@"%"`}, true},
+		{"double quotes, all", "shop", nil, []string{`GRANT ALL PRIVILEGES ON "shop".* TO "u"@"%" WITH GRANT OPTION`}, true},
+		{"double quotes, a table's update", "shop", nil, []string{`GRANT SELECT, UPDATE ON "shop"."orders" TO "u"@"%"`}, true},
+		{"double quotes, the mysql schema", "shop", nil, []string{`GRANT SELECT ON "shop".* TO "u"@"%"`, `GRANT INSERT, UPDATE ON "mysql".* TO "u"@"%"`}, true},
+		{"columns named with a dotless i, update", "shop", nil, []string{"GRANT SELECT, UPDATE (`ad\u0131`, `soyad\u0131`) ON `shop`.`t` TO `u`@`%`"}, true},
+		{"columns named with a dotless i, select only", "shop", nil, []string{"GRANT SELECT (`ad\u0131`, `soyad\u0131`) ON `shop`.`t` TO `u`@`%`"}, false},
+		{"a database named with a dotless i", "\u0131\u015f\u0131lt\u0131l\u0131", nil, []string{"GRANT SELECT, INSERT ON `\u0131\u015f\u0131lt\u0131l\u0131`.* TO `u`@`%`"}, true},
+		{"a bracket in a column's name", "shop", nil, []string{"GRANT SELECT (`price (net`), UPDATE (`price (net`) ON `shop`.`t` TO `u`@`%`"}, true},
+		{"a bracket in a column's name, select only", "shop", nil, []string{"GRANT SELECT (`price (net`) ON `shop`.`t` TO `u`@`%`"}, false},
+		{"a comma in a column's name", "shop", nil, []string{"GRANT SELECT (`a, b`), UPDATE (`c`) ON `shop`.`t` TO `u`@`%`"}, true},
+		{"ON and TO in names", "shop", nil, []string{"GRANT SELECT, INSERT ON `shop`.`items ON sale TO go` TO `u`@`%`"}, true},
+		{"a library, a kind of object of a later server", "shop", nil, []string{"GRANT SELECT ON `shop`.* TO `u`@`%`", "GRANT ALTER ROUTINE ON LIBRARY `shop`.`l` TO `u`@`%`"}, true},
 	}
 	for _, c := range cases {
 		l := Classify(dbconn.ParseGrants(c.lines), c.db, c.active)

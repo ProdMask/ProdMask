@@ -351,3 +351,50 @@ func TestServerBigSelects(t *testing.T) {
 		t.Errorf("the scan's session sets sql_big_selects to %q, want 1", v)
 	}
 }
+
+// TestKeywordLettersServer: the servers take no word with a letter such as a
+// dotless i for a keyword, as the rules don't. They run a call after one, so
+// the rules must look at it; and each statement that passes the rules with
+// one, and wouldn't with the keyword, is an error here.
+func TestKeywordLettersServer(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	const db = "prodmask_fixture_letters"
+	_, _, sess := sessionDatabase(ctx, t, db, "CREATE TABLE "+db+".t (id INT PRIMARY KEY, a VARCHAR(20))", "INSERT INTO "+db+".t VALUES (1, 'x')")
+	scope := testScope(sess.Flavor())
+	run := func(q string) error {
+		rows, err := sess.DB.QueryContext(ctx, q)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+		}
+		return rows.Err()
+	}
+	for _, word := range []string{"x", "w\u0131th"} {
+		q := "SELECT {" + word + " SLEEP(0)}"
+		if err := run(q); err != nil {
+			t.Errorf("%q: %v, and the servers run it", q, err)
+		}
+		if err := CheckAgentStatement(q, scope); !errors.Is(err, ErrAgentStatement) {
+			t.Errorf("%q: %v, want a refusal", q, err)
+		}
+	}
+	passed := 0
+	for _, q := range agentRefused {
+		eachLookalike(t, q, func(changed, word string, _, _ int) {
+			if CheckAgentStatement(changed, scope) != nil {
+				return
+			}
+			passed++
+			var refused *mysql.MySQLError
+			if err := run(changed); !errors.As(err, &refused) {
+				t.Errorf("%q, with other letters in %s, runs here: %v", changed, word, err)
+			}
+		})
+	}
+	if passed == 0 {
+		t.Error("no statement passed the rules, so none was asked")
+	}
+}

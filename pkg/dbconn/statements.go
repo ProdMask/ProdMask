@@ -453,7 +453,7 @@ func statementTokens(q string) ([]stmtToken, error) {
 			if t.str {
 				t.value = text
 			} else {
-				t.raw, t.text = text, strings.ToUpper(text)
+				t.raw, t.text = text, upper(text)
 			}
 			add(t, i, j+1)
 			i = j + 1
@@ -462,14 +462,28 @@ func statementTokens(q string) ([]stmtToken, error) {
 			for j < len(q) && wordByte(q[j]) {
 				j++
 			}
-			add(stmtToken{kind: tokWord, text: strings.ToUpper(q[i:j]), raw: q[i:j]}, i, j)
+			add(stmtToken{kind: tokWord, text: upper(q[i:j]), raw: q[i:j]}, i, j)
 			i = j
+		case c == '[' || c == ']':
+			return nil, refuseStatement("a square bracket outside a string or quoted name")
 		default:
 			add(stmtToken{kind: tokPunct, text: q[i : i+1]}, i, i+1)
 			i++
 		}
 	}
 	return out, nil
+}
+
+// upper upper-cases the letters a to z and no others, as the servers read
+// their keywords: to them a dotless i is no I, and the text keeps its length.
+func upper(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if c >= 'a' && c <= 'z' {
+			b[i] = c - 'a' + 'A'
+		}
+	}
+	return string(b)
 }
 
 func wordByte(c byte) bool {

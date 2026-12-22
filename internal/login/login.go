@@ -239,18 +239,23 @@ func Read(ctx context.Context, db *sql.DB, database string) *model.Login {
 	}
 	for rows.Next() {
 		var line string
-		if rows.Scan(&line) == nil {
-			lines = append(lines, line)
+		if err = rows.Scan(&line); err != nil {
+			break
 		}
+		lines = append(lines, line)
 	}
-	readErr := rows.Err()
+	if err == nil {
+		err = rows.Err()
+	}
 	rows.Close()
 	var active sql.NullString
 	activeErr := db.QueryRowContext(ctx, "SELECT CURRENT_ROLE()").Scan(&active)
 	g := dbconn.ParseGrants(lines)
 	l := Classify(g, database, []string{active.String})
-	if readErr != nil {
-		l.NotRead = append(l.NotRead, "SHOW GRANTS ("+dbconn.ErrorText(readErr)+")")
+	if err != nil {
+		l.NotRead = append(l.NotRead, "SHOW GRANTS ("+dbconn.ErrorText(err)+")")
+	} else if len(lines) == 0 {
+		l.NotRead = append(l.NotRead, "SHOW GRANTS (it gave no line)")
 	}
 	if activeErr != nil && len(g.Roles) > 0 {
 		l.NotRead = append(l.NotRead, "the active roles ("+dbconn.ErrorText(activeErr)+")")

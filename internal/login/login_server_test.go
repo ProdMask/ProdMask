@@ -279,3 +279,42 @@ func TestReadMarker(t *testing.T) {
 		}
 	}
 }
+
+// TestReadLoginNames: the login check finds what an account can change
+// whatever the names in its grants hold, also in a session whose sql_mode
+// holds ANSI_QUOTES, where SHOW GRANTS puts them in double quotes.
+func TestReadLoginNames(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	admin, cfg, _ := fixture(ctx, t)
+	password := randomPassword(t)
+	long := strings.Repeat("\u0250", 20) // a letter whose capital takes more bytes
+	run(ctx, t, admin,
+		"CREATE TABLE "+fixtureDB+".prices (id INT PRIMARY KEY, `net (EUR` INT, `a ON b` INT, `"+long+"` INT)",
+		"CREATE TABLE "+fixtureDB+".`x TO y` (id INT PRIMARY KEY)")
+	ansi := cfg.Clone()
+	ansi.Params = map[string]string{"sql_mode": "'ANSI_QUOTES'"}
+	update := "it can change `" + fixtureDB + "` (UPDATE)"
+	for i, c := range []struct{ grants, refused string }{
+		{"GRANT SELECT, UPDATE ON " + fixtureDB + ".* TO %[1]s", update},
+		{"GRANT SELECT (id, `net (EUR`), UPDATE (`net (EUR`) ON " + fixtureDB + ".prices TO %[1]s", update},
+		{"GRANT SELECT (`a ON b`), UPDATE (id) ON " + fixtureDB + ".prices TO %[1]s", update},
+		{"GRANT SELECT (`" + long + "`), UPDATE (id) ON " + fixtureDB + ".prices TO %[1]s", update},
+		{"GRANT SELECT, UPDATE ON " + fixtureDB + ".`x TO y` TO %[1]s", update},
+		{"GRANT ALL PRIVILEGES ON " + fixtureDB + ".* TO %[1]s WITH GRANT OPTION", "it can change `" + fixtureDB + "` ("},
+		{"GRANT SELECT ON " + fixtureDB + ".* TO %[1]s; GRANT INSERT, UPDATE ON mysql.* TO %[1]s", "it can administer the server (INSERT on the mysql schema, UPDATE on the mysql schema)"},
+	} {
+		user := fmt.Sprintf("pm_login_name%d", i)
+		account := "'" + user + "'@'%'"
+		admin.ExecContext(ctx, "DROP USER IF EXISTS "+account)
+		t.Cleanup(func() { admin.ExecContext(context.Background(), "DROP USER IF EXISTS "+account) })
+		run(ctx, t, admin, "CREATE USER "+account+" IDENTIFIED BY '"+password+"'")
+		run(ctx, t, admin, strings.Split(fmt.Sprintf(c.grants, account), "; ")...)
+		for mode, cfg := range map[string]*mysql.Config{"the server's sql_mode": cfg, "ANSI_QUOTES": ansi} {
+			l := Read(ctx, connect(t, cfg, user, password), fixtureDB)
+			if why := Refusal(l, fixtureDB); len(l.NotRead) > 0 || !strings.Contains(why, c.refused) {
+				t.Errorf("%s, under %s: %q, not read %v", c.grants, mode, why, l.NotRead)
+			}
+		}
+	}
+}
