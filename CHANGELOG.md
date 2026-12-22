@@ -16,6 +16,8 @@ An email address with an apostrophe before its `@`, such as `sean.o'brien@…`, 
 
 More keys that read as records about people show as `(key hidden)`: a key shaped like data, such as an email address, a name with a space or a hash, now counts among the two that make a level hide its keys. So in `{"jsmith": {"email": …}, "Ana Doe": {"email": …}}`, `jsmith.email` now shows as `(key hidden).email`. As in v0.18.0, a column can have fewer findings, a JSON report saved by an earlier version can differ in those paths, and a `--fail-on` gate's outcome doesn't change.
 
+Number columns joined by a foreign key, declared or confirmed by the values, now get one finding with one mask, so that a masked copy's rows still match: a column that had none takes the finding of the one it's joined to, unless that finding's mask empties the column, as a birth date's does. Where the column the others point at is an `AUTO_INCREMENT` key, the numbers are references, and a finding on them falls to low confidence. So they are where it's only named an ID, unless the values fit the finding or its name is a national ID's. An `INT` and a `BIGINT`, which only their values can join, may still not match in the copy. So a `--fail-on` gate that passed may fail, and one that failed may pass. If your `prodmask.yml` keeps one end of such a link with `keep`, keep the other end too: with only one end replaced, the rows no longer match. A `leak-check` hash file has to be made again to cover the same columns.
+
 ## v0.18.2
 
 `prodmask scan` warns about a table whose columns the server doesn't list, such as one the login can't read, and `leak-check hash` leaves that table out as not read. So a `compare --fail-on` gate that passed may fail.

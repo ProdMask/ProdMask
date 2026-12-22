@@ -4,6 +4,7 @@
 package scan
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"sort"
@@ -169,6 +170,7 @@ func Run(ctx context.Context, sess *dbconn.Session, opts Options) (*model.Result
 	res.Relationships = rels
 	res.Warnings = append(res.Warnings, warns...)
 	weakenDeviceReferences(res, schema)
+	matchNumberLinks(res, schema)
 
 	detect.SortFindings(res.Findings)
 	sortRelationships(res.Relationships)
@@ -272,17 +274,182 @@ func weakenDeviceReferences(res *model.Result, schema *model.Schema) {
 		f.Note = note
 		changed[f.Table] = true
 	}
-	for i := range res.Tables {
-		ts := &res.Tables[i]
-		if !changed[ts.Name] {
+	recount(res, changed)
+}
+
+// matchNumberLinks gives the number columns that declared or confirmed links
+// join one rule, since a copy that replaces one end of a link alone breaks it.
+// Where their numbers are IDs, the columns hold references, and their findings
+// are lowered. Otherwise all of them take the best finding among them. Only
+// masks that make another number count: a column that's emptied points at
+// nothing, and kept ones still match.
+func matchNumberLinks(res *model.Result, schema *model.Schema) {
+	type end struct{ table, column string }
+	type link struct{ child, parent end }
+	var links []link
+	columns := map[end]*model.Column{}
+	for _, r := range res.Relationships {
+		if (r.Status != model.RelDeclared && r.Status != model.RelConfirmed) || len(r.ChildColumns) != 1 ||
+			len(r.ParentColumns) != 1 || r.TypeColumn != "" {
 			continue
 		}
-		ts.Findings, ts.Highest = 0, model.SeverityNone
-		for _, f := range res.Findings {
-			if f.Table == ts.Name && f.Confidence > model.ConfidenceLow {
-				ts.Findings++
-				ts.Highest = max(ts.Highest, f.Severity)
+		ct, pt := schema.Table(r.ChildTable), schema.Table(r.ParentTable)
+		if ct == nil || pt == nil {
+			continue
+		}
+		cc, pc := ct.Column(r.ChildColumns[0]), pt.Column(r.ParentColumns[0])
+		if cc == nil || pc == nil || !sample.IsInteger(cc) || !sample.IsInteger(pc) {
+			continue
+		}
+		l := link{end{ct.Name, cc.Name}, end{pt.Name, pc.Name}}
+		columns[l.child], columns[l.parent] = cc, pc
+		links = append(links, l)
+	}
+	whole := func(f *model.Finding) (end, bool) {
+		e := end{f.Table, f.Column}
+		return e, columns[e] != nil && f.Path == "" && f.MetaKey == "" && f.Where == "" && !f.KeyName && f.Confidence > model.ConfidenceLow
+	}
+	judged := map[end]*model.Finding{} // each column's most severe finding on its whole value
+	for i := range res.Findings {
+		f := &res.Findings[i]
+		if e, ok := whole(f); ok && (judged[e] == nil || f.Severity > judged[e].Severity) {
+			judged[e] = f
+		}
+	}
+
+	// The links join the columns into groups: next leads from one to the last
+	// of its group, which stands for it.
+	next := map[end]end{}
+	last := func(e end) end {
+		for n, ok := next[e]; ok; n, ok = next[e] {
+			if m, ok := next[n]; ok {
+				next[e] = m // halves the way for the next call
 			}
+			e = n
+		}
+		return e
+	}
+	var ends []end
+	points := map[end]bool{} // the columns that point at another, once each
+	for _, l := range links {
+		if clears(judged[l.child]) || clears(judged[l.parent]) {
+			continue
+		}
+		for _, e := range []end{l.parent, l.child} {
+			if _, ok := points[e]; !ok {
+				points[e], ends = false, append(ends, e)
+			}
+		}
+		points[l.child] = true
+		if a, b := last(l.child), last(l.parent); a != b {
+			next[a] = b
+		}
+	}
+	// The columns that point at none come first, then by name, so the order of
+	// the links settles nothing.
+	sort.Slice(ends, func(i, j int) bool {
+		a, b := ends[i], ends[j]
+		if points[a] != points[b] {
+			return points[b]
+		}
+		return cmp.Or(cmp.Compare(a.table, b.table), cmp.Compare(a.column, b.column)) < 0
+	})
+	type group struct {
+		best        *model.Finding // its best finding whose mask makes another number
+		from, id    end            // the columns of that finding, and of its IDs
+		named, data bool           // what its columns that point at none are: named an ID, or anything else
+		filled      bool           // the server fills one of its columns
+	}
+	// A finding is sure when the values match it, or when its name is a national
+	// ID's, which no value can prove. An unsure one on columns that all lead to
+	// an ID is a reference's name.
+	sure := func(f *model.Finding) bool {
+		return f.Confidence == model.ConfidenceHigh || f.Category == model.CatNationalID
+	}
+	references := func(g *group) bool { return g.filled || g.named && !g.data && !sure(g.best) }
+	groups := map[end]*group{}
+	for _, e := range ends {
+		g := groups[last(e)]
+		if g == nil {
+			g = &group{}
+			groups[last(e)] = g
+		}
+		f := judged[e]
+		if fakes(f) && (g.best == nil || sure(f) && !sure(g.best) || sure(f) == sure(g.best) && f.Severity > g.best.Severity) {
+			g.best, g.from = f, e
+		}
+		switch {
+		case columns[e].AutoIncrement():
+			g.filled, g.id = true, e
+		case points[e]:
+		case detect.IDName(e.column) && !fakes(f):
+			g.named, g.id = true, cmp.Or(g.id, e)
+		default:
+			g.data = true
+		}
+	}
+
+	changed := map[string]bool{}
+	out := res.Findings[:0:0]
+	for _, f := range res.Findings {
+		if e, ok := whole(&f); ok {
+			g := groups[last(e)]
+			switch {
+			case g == nil || g.best == nil:
+			case references(g):
+				if fakes(&f) {
+					f.Confidence, f.Severity = model.ConfidenceLow, model.SeverityLow
+					id := g.id.table + "." + g.id.column
+					note := "relationships join this column to " + id + ", so it holds references"
+					if !g.filled {
+						note = "relationships join this column to " + id + ": it's likely a reference; if " + id +
+							" holds the numbers themselves, mask both the same way"
+					}
+					f.Note = addNote(f.Note, note)
+					changed[e.table] = true
+				}
+			case judged[e].Mask != g.best.Mask:
+				continue // the group's finding takes its place
+			}
+		}
+		out = append(out, f)
+	}
+	for _, e := range ends {
+		g := groups[last(e)]
+		if g.best == nil || references(g) || judged[e] != nil && judged[e].Mask == g.best.Mask {
+			continue
+		}
+		f := *g.best // its source stays what found it
+		f.Table, f.Column, f.RowMasks, f.Sampled, f.Matched, f.Note = e.table, e.column, nil, 0, 0, ""
+		f.Reasons = []string{"relationships join it to " + g.from.table + "." + g.from.column + ", so both take one mask"}
+		out = append(out, f)
+		changed[e.table] = true
+	}
+	res.Findings = out
+	recount(res, changed)
+}
+
+// fakes reports a finding whose mask makes another value of the original's
+// kind, and clears one whose mask empties the column.
+func fakes(f *model.Finding) bool {
+	return f != nil && (strings.HasPrefix(f.Mask, "fake_") || f.Mask == "test_card")
+}
+
+func clears(f *model.Finding) bool { return f != nil && !fakes(f) && f.Mask != "keep" }
+
+// recount redoes the counts of the tables whose findings changed.
+func recount(res *model.Result, changed map[string]bool) {
+	tables := map[string]*model.TableSummary{}
+	for i := range res.Tables {
+		if ts := &res.Tables[i]; changed[ts.Name] {
+			ts.Findings, ts.Highest = 0, model.SeverityNone
+			tables[ts.Name] = ts
+		}
+	}
+	for _, f := range res.Findings {
+		if ts := tables[f.Table]; ts != nil && f.Confidence > model.ConfidenceLow {
+			ts.Findings++
+			ts.Highest = max(ts.Highest, f.Severity)
 		}
 	}
 }

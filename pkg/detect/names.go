@@ -472,6 +472,12 @@ func anyPrefix(tokens []string, set map[string]bool) bool {
 
 var idWords = words("id ids uuid guid")
 
+// IDName reports whether a name ends in id, uuid or guid.
+func IDName(name string) bool {
+	ts := Tokens(name)
+	return len(ts) > 0 && idWords[ts[len(ts)-1]]
+}
+
 // MatchName applies the naming rules to the words of a column name or key.
 // ctx holds the words of the table name (or parent JSON keys); tc is the
 // column's type class. It returns nil when the name says nothing.

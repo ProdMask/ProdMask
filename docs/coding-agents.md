@@ -51,6 +51,7 @@ prodmask reads the database's tables when it connects. Once a statement has run,
 - People's names used as keys, in a settings table or inside a JSON value, such as `{"Ada Lovelace": {"email": …}}`.
 - A view's columns whose names and values don't show what they hold. prodmask doesn't sample a view, so it goes by the names of its columns and by the values of each result, and it doesn't see that one reads a key/value table.
 - JSON or PHP-serialized text in a binary column that a query turns into text, as with `CONVERT(data USING utf8mb4)`. The scan doesn't sample binary columns, so it's judged by the values of each result.
+- A number column that says nothing itself, such as `calls.subscriber`, though a foreign key joins it to one that is replaced, such as `subscribers.phone`: prodmask doesn't follow the link here, so its numbers show as stored.
 - Numbers and dates made from a key/value table's values, such as `CAST(meta_value AS DATE) AS d`, which are judged by their label and values.
 - A table reloaded, or swapped for one with the same columns, after prodmask first sampled it: its columns keep that sample's verdict. The result's own values are still judged. One swapped away and back while a statement runs isn't noticed either.
 - A value kept in a user variable, as in `SELECT @a := meta_value …`, and read back by a later statement.

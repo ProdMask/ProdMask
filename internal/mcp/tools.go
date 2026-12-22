@@ -40,6 +40,7 @@ var notCaught = []string{
 	"people's names used as keys, in a settings table or inside a JSON value",
 	"a view's columns whose names and values don't show what they hold, a key/value table read through a view included",
 	"JSON or serialized text in a binary column that a query turns into text, judged by the values of each result only",
+	"a number column that says nothing itself, though a foreign key joins it to one that is replaced",
 	"low-confidence findings, which aren't replaced",
 	"a value inside JSON or serialized text whose nearest key says nothing, though a key above it does: only the nearest key is read",
 	"a value under a JSON key that the sample didn't have, once a statement parts it from that key, as config->'$.smtp.*' does",

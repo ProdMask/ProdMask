@@ -849,11 +849,14 @@ func TestNumberColumns(t *testing.T) {
 		"DROP DATABASE IF EXISTS `" + database + "`",
 		"CREATE DATABASE `" + database + "` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci",
 		"CREATE TABLE " + q + "members (id int NOT NULL AUTO_INCREMENT PRIMARY KEY, zip int unsigned, account_number bigint, " +
-			"imei bigint unsigned, last_ip int unsigned, mobile bigint) ENGINE=InnoDB",
+			"imei bigint unsigned, last_ip int unsigned, mobile bigint, UNIQUE KEY (mobile)) ENGINE=InnoDB",
 		"INSERT INTO " + q + "members (zip, account_number, imei, last_ip, mobile) VALUES " +
 			"(10115, 12345678901, 356938035643809, 3232235777, 12125550101), " +
 			"(8542, 98765432109, 490154203237518, 167772161, 12125550102), " +
 			"(30001, 11223344556, 352099001761481, 2886729729, 12125550103)",
+		"CREATE TABLE " + q + "calls (id int NOT NULL AUTO_INCREMENT PRIMARY KEY, subscriber bigint, " +
+			"FOREIGN KEY (subscriber) REFERENCES members (mobile)) ENGINE=InnoDB",
+		"INSERT INTO " + q + "calls (subscriber) VALUES (12125550101), (12125550102), (12125550103)",
 	} {
 		if _, err := admin.ExecContext(ctx, s); err != nil {
 			t.Fatalf("build the table: %v", err)
@@ -916,6 +919,10 @@ func TestNumberColumns(t *testing.T) {
 		if rows != 1 {
 			t.Errorf("the markdown report has %d rows for members.%s", rows, c.column)
 		}
+	}
+	// The other end of the phone's link takes its mask.
+	if line := configTable(outputs["yml"], "calls"); !strings.Contains(line, "\n      subscriber: fake_phone  # ") {
+		t.Errorf("the starter config's calls: %q", line)
 	}
 	checkConfigTables(t, outputs["yml"])
 }
