@@ -7,9 +7,9 @@
 
 **Read-only MySQL and MariaDB scanner, staging leak checker, and an MCP server that masks personal data for coding agents.**
 
-Find personal data, live API/payment keys, and active emails, webhooks, or scheduled renewals before a staging copy touches real customers, or let coding agents query a database from your development environment, with personal data and secrets replaced by tokens, and no writes.
+Find personal data, live API/payment keys, and active emails, webhooks, or scheduled renewals before a staging copy touches real customers, or let coding agents query a database from your development environment, with the personal data and secrets it recognises replaced by tokens, and no writes.
 
-Single Go binary · 1 direct dependency (`go-sql-driver/mysql`) · Apache-2.0 · Zero telemetry · Never prints sampled values.
+Single Go binary · 1 direct dependency (`go-sql-driver/mysql`) · Apache-2.0 · Zero telemetry · Reports never hold sampled values.
 
 ![A terminal recording of prodmask scan on the fake shop: the summary, what staging could do to real people, and the findings by table](https://raw.githubusercontent.com/ProdMask/ProdMask/main/docs/demo.gif)
 
@@ -166,7 +166,7 @@ docker run --rm --network host -e PRODMASK_PASSWORD --user "$(id -u):$(id -g)" -
 1. Every statement is verified to be a single read before it reaches the server.
 2. Logins with write or administrative privileges are refused (`prodmask mcp --check` tests a login and exits `0` if safe or `3` if refused).
 3. Queries run inside a read-only session with server-side time limits and row ceilings.
-4. Personal data and secrets are replaced with deterministic tokens (for example, `[email 3f9a1c2b7d4e]`) before rows reach the model, and values are withheld from tables changed after MCP read them or indirect key/value reads.
+4. The personal data and secrets it recognises are replaced with tokens (for example, `[email 3f9a1c2b7d4e]`) before rows reach the model, and text read indirectly from a key/value table is withheld. [It doesn't catch everything](docs/coding-agents.md#what-it-doesnt-catch).
 
 Verify your read-only login, then add the stdio server to your coding agent or editor's user-level MCP configuration:
 
@@ -285,7 +285,7 @@ prodmask:
 * **Session and query limits:** Uses a single read-only session (`transaction_read_only`) in autocommit mode, a 5-second `lock_wait_timeout`, `sql_big_selects` enabled, a server-side statement timeout (`max_statement_time` on MariaDB, `max_execution_time` on MySQL, default `10s`), and server-side text truncation at 4,096 characters (65,536 for settings). When that timeout stops the list of tables and columns, as on a server that has only just started, prodmask reads it again, up to 6 times in all.
 * **Bounded sampling:** Reads up to 300 rows per table (and for key/value tables such as `wp_postmeta`, reads whole only if small, otherwise up to 20 rows per key or a 3,000-row sample).
 * **No value leakage:** Reports contain table/column/key names, counts, and categories, never sampled values.
-* **Process hardening:** On Linux, `internal/harden` keeps sensitive process memory (such as DSN passwords and sampled rows) out of core dumps and out of reach of other processes under the same OS user.
+* **Process hardening:** On Linux, `prodmask mcp` keeps sensitive process memory (such as DSN passwords and sampled rows) out of core dumps and out of reach of other processes under the same OS user.
 * **Zero outbound traffic:** Connects only to the database you specify. No telemetry, no update checks, no vendor account.
 
 <details>
