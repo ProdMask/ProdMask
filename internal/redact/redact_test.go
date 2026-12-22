@@ -207,6 +207,24 @@ func TestKeyValue(t *testing.T) {
 	}
 }
 
+// TestKeyValueManyKinds: a setting whose value holds data of several kinds
+// keeps none of it, though the finding on one of its paths is the strongest.
+func TestKeyValueManyKinds(t *testing.T) {
+	h := newHarness(false, nil, table("wp_usermeta", "umeta_id int", "user_id int", "meta_key varchar", "meta_value longtext"))
+	for _, c := range []struct {
+		value      string
+		gone, kept []string
+	}{
+		{`{"members":{"admin":{"name":"Ada Lovelace"},"jsmith":{"city":"Athens"},"user_10234":{"city":"Patras"}}}`,
+			[]string{"Ada Lovelace", "jsmith", "Athens", "user_10234", "Patras"}, []string{`{"members":{"admin":{"name":`}},
+	} {
+		out := h.run("SELECT m.meta_key, m.meta_value FROM wp_usermeta m", []string{"m.meta_key VARCHAR", "m.meta_value LONGTEXT"},
+			[]Value{text("custom_block"), text(c.value)})
+		s, _ := out.Rows[0][1].(string)
+		holds(t, "a setting", s, c.gone, c.kept)
+	}
+}
+
 func TestStructured(t *testing.T) {
 	h := newHarness(false, []model.Finding{
 		{Table: "orders", Column: "attrs", Path: "billing.email", Category: model.CatEmail, Severity: model.SeverityHigh,

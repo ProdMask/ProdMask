@@ -14,6 +14,8 @@ A live payment gateway on WooCommerce, or a live payment method on Magento, is f
 
 An email address with an apostrophe before its `@`, such as `sean.o'brien@…`, is now read whole in text, whether the apostrophe is straight, curly, doubled, after a backslash or an HTML entity such as `&#039;`. `prodmask leak-check` compares both the whole address and, as before, the part after its last apostrophe: a hash file made by an earlier version still matches, and one leaked address counts as two values. `--allow-email` now keeps such an address out, so a gate that failed on a staff address may pass. `prodmask mcp` replaces the whole address. `prodmask scan`'s findings don't change.
 
+More keys that read as records about people show as `(key hidden)`: a key shaped like data, such as an email address, a name with a space or a hash, now counts among the two that make a level hide its keys. So in `{"jsmith": {"email": …}, "Ana Doe": {"email": …}}`, `jsmith.email` now shows as `(key hidden).email`. As in v0.18.0, a column can have fewer findings, a JSON report saved by an earlier version can differ in those paths, and a `--fail-on` gate's outcome doesn't change.
+
 ## v0.18.2
 
 `prodmask scan` warns about a table whose columns the server doesn't list, such as one the login can't read, and `leak-check hash` leaves that table out as not read. So a `compare --fail-on` gate that passed may fail.

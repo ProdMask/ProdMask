@@ -64,13 +64,15 @@ type HiddenLevel struct {
 // path, by name, and the levels that fired.
 //
 // From the top, a level is a shown path with every raw path that shows as
-// it. Its candidates are the keys below it that are plain names and hold a
-// finding strictly below themselves, and a candidate's fields are the last
-// named parts of those findings' paths. When hideK candidates share a
-// field, every plain-named key below the level that isn't a Label shows as
-// HiddenKey, whether a candidate, whatever its fields, or a key that holds
-// a finding itself. The levels below pool across every key that shows the
-// same.
+// it. Its candidates are the keys below it that hold a finding strictly
+// below themselves, and a candidate's fields are the last named parts of
+// those findings' paths. A key shaped like data, shown as * or as a template
+// such as user_*, is one too: it hides itself already, and tells that its
+// neighbours name people. A key that is a number isn't, since a list's
+// elements read the same. When hideK candidates share a field, every
+// plain-named key below the level that isn't a Label shows as HiddenKey,
+// whether a candidate, whatever its fields, or a key that holds a finding
+// itself. The levels below pool across every key that shows the same.
 func HiddenPaths(p *Profile, found map[string]bool) (map[string]string, []HiddenLevel) {
 	var names []string
 	var paths [][]string
@@ -238,15 +240,15 @@ func (h *hider) level(prefix []string, underHidden bool, members []int, d int) {
 		rest = rest[n:]
 	}
 
-	// A candidate is a plain key holding a finding strictly below it, and
-	// its fields are the last named parts of those findings' paths. The
-	// level fires when hideK candidates hold one field.
+	// A candidate is a key but a number's holding a finding strictly below
+	// it, and its fields are the last named parts of those findings' paths.
+	// The level fires when hideK candidates hold one field.
 	type holders struct{ n, last int } // the candidates holding a field, and the last counted
 	byField := map[string]*holders{}
 	fires := false
 count:
 	for ci, c := range kids {
-		if !plainKey(c.key) {
+		if c.key == "[]" || c.key == keysPath {
 			continue
 		}
 		for _, i := range c.below {
@@ -283,7 +285,9 @@ count:
 				lv.Hidden++
 			}
 		}
-		h.levels = append(h.levels, lv)
+		if lv.Hidden > 0 || len(lv.Kept) > 0 {
+			h.levels = append(h.levels, lv)
+		}
 	}
 
 	// A path ending here gets its shown path, one for every path that shows
