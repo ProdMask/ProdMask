@@ -201,7 +201,7 @@ func (e *env) magentoCron(p string) {
 	if err != nil || total == 0 {
 		return
 	}
-	rows, _ := e.rows(model.SeverityNone, "SELECT job_code, COUNT(*) FROM "+q+" WHERE status = 'pending' GROUP BY job_code ORDER BY COUNT(*) DESC LIMIT 5")
+	rows, _ := e.rows(model.SeverityNone, "SELECT job_code, COUNT(*) FROM "+q+" WHERE status = 'pending' GROUP BY job_code ORDER BY COUNT(*) DESC, job_code LIMIT 5")
 	lead := fmt.Sprintf("%d pending cron jobs would run on staging", total)
 	rest := fmt.Sprintf(" (most common: %s)", topCounts(rows, 3))
 	e.sideEffect(model.SideEffect{

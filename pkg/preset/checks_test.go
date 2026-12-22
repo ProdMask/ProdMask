@@ -317,7 +317,7 @@ func TestFailedReads(t *testing.T) {
 			{"FROM `wp_wc_webhooks`", high, "could not count webhooks: timed out"},
 			{"hook LIKE", critical, "could not count scheduled subscription payments: timed out"},
 			{"SELECT COUNT(*) FROM `wp_actionscheduler_actions`", medium, "could not count scheduled actions: timed out"},
-			{"ORDER BY COUNT(*) DESC LIMIT 10", none, "could not group scheduled actions: timed out"},
+			{"ORDER BY COUNT(*) DESC, hook LIMIT 10", none, "could not group scheduled actions: timed out"},
 			{") cron ", high, options},
 			{"FROM `wp_sitemeta` WHERE `meta_key` IN (?) updraft_service", high, network},
 			{"woocommerce_new_order_settings", none, options}, // each email is on unless a setting turns it off
@@ -349,14 +349,14 @@ func TestFailedReads(t *testing.T) {
 			{"system/smtp/disable", medium, "could not read Magento's email setting: timed out"},
 			{"send_email = 1", high, "could not count queued order emails: timed out"},
 			{"SELECT COUNT(*) FROM `cron_schedule`", medium, "could not count pending cron jobs: timed out"},
-			{"SELECT job_code", none, ""},
+			{"ORDER BY COUNT(*) DESC, job_code LIMIT 5", none, ""},
 		}},
 		{"Laravel", map[string][]string{"migrations": {"migration", "batch"}, "jobs": {"queue"}}, nil, []answer{
 			{text: "SELECT COUNT(*) FROM `jobs`", rows: [][]string{{"8"}}},
 		}, 1, []read{
 			{"FROM `migrations`", none, ""},
 			{"SELECT COUNT(*) FROM `jobs`", medium, "could not count queued jobs: timed out"},
-			{"SELECT queue", none, ""},
+			{"ORDER BY COUNT(*) DESC, queue LIMIT 5", none, ""},
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {

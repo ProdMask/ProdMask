@@ -459,7 +459,7 @@ func (e *env) actionScheduler(p string) {
 	if total == 0 {
 		return
 	}
-	rows, err = e.rows(model.SeverityNone, "SELECT hook, COUNT(*) FROM "+q+" WHERE status = 'pending' GROUP BY hook ORDER BY COUNT(*) DESC LIMIT 10")
+	rows, err = e.rows(model.SeverityNone, "SELECT hook, COUNT(*) FROM "+q+" WHERE status = 'pending' GROUP BY hook ORDER BY COUNT(*) DESC, hook LIMIT 10")
 	if err != nil {
 		e.warn(fmt.Sprintf("could not group scheduled actions: %s", dbconn.ErrorText(err)))
 	}

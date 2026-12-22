@@ -55,7 +55,7 @@ func (e *env) laravel() bool {
 		if err != nil {
 			e.warn(fmt.Sprintf("could not count queued jobs: %s", dbconn.ErrorText(err)))
 		} else if total > 0 {
-			rows, _ := e.rows(model.SeverityNone, "SELECT queue, COUNT(*) FROM "+sample.QuoteIdent("jobs")+" GROUP BY queue ORDER BY COUNT(*) DESC LIMIT 5")
+			rows, _ := e.rows(model.SeverityNone, "SELECT queue, COUNT(*) FROM "+sample.QuoteIdent("jobs")+" GROUP BY queue ORDER BY COUNT(*) DESC, queue LIMIT 5")
 			lead := fmt.Sprintf("%d queued jobs would run when a queue worker starts on staging", total)
 			rest := fmt.Sprintf(" (queues: %s)", topCounts(rows, 3))
 			e.sideEffect(model.SideEffect{

@@ -31,13 +31,13 @@ func checkGolden(t *testing.T, name string, res *model.Result) {
 
 // checkSideEffects compares a scan's side effects with
 // testdata/<name>.sideeffects, one line per side effect with every field the
-// reports and the starter config read. Where the two servers order a tie
-// differently, a flavour can have its own file,
-// testdata/<name>.<flavour>.sideeffects, which is read when it exists: the
-// Laravel fixture's two queues tie at 6 jobs, though both servers order them
-// alike today. With -update the file that would be read is rewritten, or the
-// flavour's own one when there is none, so a first capture on each server
-// can be compared before the two are made one.
+// reports and the starter config read. Where the two servers give different
+// lines, a flavour can have its own file,
+// testdata/<name>.<flavour>.sideeffects, which is read when it exists. Names
+// with equal counts are no reason for one: the query sorts them, as it does
+// the Laravel fixture's two queues of 6 jobs. With -update the file that would
+// be read is rewritten, or the flavour's own one when there is none, so a
+// first capture on each server can be compared before the two are made one.
 func checkSideEffects(t *testing.T, name string, res *model.Result) {
 	t.Helper()
 	got := sideEffectLines(res)
