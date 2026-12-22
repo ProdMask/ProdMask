@@ -1,6 +1,8 @@
 package sqldump
 
 import (
+	"os"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -128,6 +130,17 @@ func TestBackslashCommands(t *testing.T) {
 		{"g after a row", clientRow + " \\g INSERT INTO t VALUES (2,'b@example.test');\n", 6, 2},
 		{"in an executable comment", "/*!40101 SET NAMES utf8mb4 \\g */ " + clientRow + ";\n", 6, 1},
 		{"in a hint", "INSERT /*+ SET_VAR(sort_buffer_size = 16M) \\g */ INTO t VALUES (1,'a@example.test');\n", 6, 1},
+		// Lines like mariadb-dump's old sandbox line that aren't it.
+		{"sandbox line, other words", "/*!999999\\- enable the sandbox */\n" + clientRow + ";\n", 6, 1},
+		{"sandbox line, other command", "/*!999999\\! enable the sandbox mode */\n" + clientRow + ";\n", 6, 1},
+		{"sandbox line, a command after it", "/*!999999\\- enable the sandbox mode \\! x */\n" + clientRow + ";\n", 6, 1},
+		{"sandbox line, other version", "/*!40101\\- enable the sandbox mode */\n" + clientRow + ";\n", 6, 1},
+		{"sandbox line, five digits", "/*!99999\\- enable the sandbox mode */\n" + clientRow + ";\n", 6, 1},
+		{"sandbox line, no version", "/*!\\- enable the sandbox mode */\n" + clientRow + ";\n", 6, 1},
+		{"sandbox line, a space before the command", "/*!999999 \\- enable the sandbox mode */\n" + clientRow + ";\n", 6, 1},
+		{"sandbox line, another delimiter", "DELIMITER $$\n/*!999999\\- enable the sandbox mode */\n" + clientRow + "$$\n", 7, 1},
+		{"sandbox line, a delimiter across its end", "DELIMITER //\nCOMMIT /*!999999\\- enable the sandbox mode *// " + clientRow + "//\n", 7, 1},
+		{"sandbox line, cut", "/*!999999\\- enable the sand", 6, 1},
 		// The clients pass \N on as NULL; the reader doesn't tell it apart.
 		{"N outside a string", "INSERT INTO t VALUES (1,\\N);\n", 6, 1},
 	} {
@@ -158,6 +171,42 @@ func TestBackslashCommands(t *testing.T) {
 	v, st := readSQL(t, "/*M!999999\\- enable the sandbox mode */ \n"+clientHead+clientRow+";\n")
 	if st.Unread != 0 || st.Rows != 2 {
 		t.Fatalf("sandbox line: unread %+v, %d rows", v.unread, st.Rows)
+	}
+}
+
+// Nine releases of mariadb-dump, 10.11.8 and 11.4.2 among them, write their
+// first line with /*! where later ones have /*M!. A dump reads the same with
+// either, wherever the line stands.
+func TestOldSandboxLine(t *testing.T) {
+	const line = `/*M!999999\- enable the sandbox mode */`
+	b, err := os.ReadFile("testdata/real/mariadb-dump-11.8.9-shapes.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dump := string(b)
+	for _, c := range []struct {
+		name, sql string
+		lines     int
+	}{
+		{"at the top", dump, 1},
+		{"with CR LF", strings.ReplaceAll(dump, "\n", "\r\n"), 1},
+		{"in the middle", strings.Replace(dump, "\nUNLOCK TABLES;\n", "\nUNLOCK TABLES;\n"+line+" \n", 1), 2},
+		{"two dumps in one file", dump + dump, 2},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if n := strings.Count(c.sql, line); n != c.lines {
+				t.Fatalf("%d sandbox lines, want %d", n, c.lines)
+			}
+			want, wantStats := readSQL(t, c.sql)
+			got, gotStats := readSQL(t, strings.ReplaceAll(c.sql, line, oldSandboxLine))
+			gotStats.Bytes += int64(c.lines) // the M
+			if !reflect.DeepEqual(got, want) || !reflect.DeepEqual(gotStats, wantStats) {
+				t.Fatalf("got %+v, %+v\nwant %+v, %+v", got, gotStats, want, wantStats)
+			}
+			if wantStats.Rows == 0 {
+				t.Fatal("no rows read")
+			}
+		})
 	}
 }
 

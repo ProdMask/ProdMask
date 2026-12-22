@@ -30,6 +30,8 @@ A dump that looks cut short now fails `scan --dump --fail-on`, and can fail `lea
 
 For a file cut on purpose, such as one piece of a split dump, `--fail-except "the rest of the dump"` lets the gate pass in `scan --dump`, where the flag is new, and in `compare` against such a hash file. A finding or a statement that wasn't read still fails the scan. `compare --dump` doesn't take those words for the dump it reads. There you name each table that's stopped or missing, and then a real value found in one of them doesn't fail the gate either.
 
+`scan --dump` and `leak-check` read the dumps of `mariadb-dump` 10.5.25, 10.6.18, 10.11.8, 11.0.6, 11.1.5, 11.2.4, 11.4.2, 11.5.1 and 11.6.0. They refused them as not a dump, because the first line those releases write was taken for a client command. So a check that ended with status 1 on such a file now gives its result.
+
 ## v0.18.2
 
 `prodmask scan` warns about a table whose columns the server doesn't list, such as one the login can't read, and `leak-check hash` leaves that table out as not read. So a `compare --fail-on` gate that passed may fail.

@@ -245,6 +245,10 @@ func TestEndCheckCases(t *testing.T) {
 	// A versioned table has two settings of its own.
 	history := "SET @old_system_versioning_insert_history=@@session.system_versioning_insert_history, @@session.system_versioning_insert_history=1;\n" +
 		endRows("customers") + "SET system_versioning_insert_history=@old_system_versioning_insert_history;\n"
+	// Nine releases write their line for the client another way.
+	old := func(s string) string {
+		return strings.Replace(s, "/*M!999999\\- enable the sandbox mode */", oldSandboxLine, 1)
+	}
 	// With --no-create-info it leaves one name out.
 	mData := strings.Replace(maria(endHead+endRows("customers")+endRows("logs")+endFoot), "/*!40014 SET UNIQUE_CHECKS=@OLD_UNIQUE_CHECKS */;\n", "", 1)
 
@@ -302,6 +306,8 @@ func TestEndCheckCases(t *testing.T) {
 		{"mariadb-dump 11.8, --no-create-info --dump-history, cut after the first table", maria(endHead + history), "cut", 0},
 		{"mariadb-dump 13.1, whole", bare(mWhole), "", 0},
 		{"mariadb-dump 13.1, cut", bare(maria(endHead + mTable("customers"))), "cut", 0},
+		{"mariadb-dump 10.11.8, whole", old(mWhole), "", 0},
+		{"mariadb-dump 10.11.8, cut", old(maria(endHead + mTable("customers"))), "cut", 0},
 		{"mysqldump 5.7 on a GTID server never puts one name back, whole", endHead + gtid + a + b + endFoot, "", 0},
 		{"mysqldump 5.7 on a GTID server, no closing line", endHead + gtid + a + b + endBacks, "", 0},
 		{"mysqldump 5.7 on a GTID server, cut", endHead + gtid + a, "cut", 0},

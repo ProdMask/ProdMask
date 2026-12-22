@@ -513,6 +513,13 @@ func (lx *lexer) lineComment() {
 	lx.onComment(text, line)
 }
 
+// oldSandboxLine is mariadb-dump's marker for the client as nine releases,
+// 10.11.8 and 11.4.2 among them, write it, with /*! where later ones have
+// /*M!. To a server it's a comment. It's one here only as this exact text, as
+// any other backslash in an executable comment is a command of the client's,
+// and only under the delimiter ;, as a client finds another one inside it.
+const oldSandboxLine = `/*!999999\- enable the sandbox mode */`
+
 // blockComment handles a comment that starts at the next byte, and reports
 // whether there was one. An executable comment only sets the state: its
 // content is lexed as SQL.
@@ -532,6 +539,9 @@ func (lx *lexer) blockComment() bool {
 	switch {
 	case len(p) >= 3 && p[2] == '!':
 		n = 3
+		if string(lx.delim) == ";" && bytes.HasPrefix(lx.peek(len(oldSandboxLine)), []byte(oldSandboxLine)) {
+			n = 0
+		}
 	case len(p) >= 4 && p[2] == 'M' && p[3] == '!':
 		n = 4
 		if bytes.HasPrefix(lx.peek(12), []byte(`/*M!999999\-`)) {
