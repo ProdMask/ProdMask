@@ -187,6 +187,10 @@ type LeakLeftOut struct {
 	Excepted bool   `json:"excepted_from_fail_on,omitempty"`
 }
 
+// RestOfDump is what --fail-except calls all that a dump which looks cut
+// short may lack.
+const RestOfDump = "the rest of the dump"
+
 // LeakExcept reports whether a location given to --fail-except covers a
 // location: the whole of it, its column or its table, in any letter case.
 func LeakExcept(except, location string) bool {

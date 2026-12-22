@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/ProdMask/ProdMask/pkg/sqldump"
 )
 
 const hashDumpHead = "SET SQL_MODE='NO_AUTO_VALUE_ON_ZERO';\nCREATE DATABASE `shop`;\nUSE `shop`;\n"
@@ -177,6 +179,49 @@ func TestLeakHashDump(t *testing.T) {
 			t.Errorf("a binary file: status %d\n%s%s", code, stdout, stderr)
 		}
 	})
+}
+
+// A dump that looks cut short is hashed, with a line for what it lacks: compare's
+// gate fails against the file until --fail-except names that line.
+func TestLeakHashDumpCutShort(t *testing.T) {
+	t.Setenv(keyEnv, "")
+	t.Setenv("PRODMASK_DSN", "")
+	dir := t.TempDir()
+	app := New("1.2.3")
+	path := func(name string) string { return filepath.Join(dir, name) }
+	write := func(name, text string) string {
+		if err := os.WriteFile(path(name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path(name)
+	}
+	if code, _, stderr := run(app, "leak-check", "key", "--out", path("leak.key")); code != ExitOK {
+		t.Fatalf("key: %d\n%s", code, stderr)
+	}
+	rows := func(domain string) string {
+		return mysqldumpHead + hashDumpTable + hashDumpRows("customers", domain, 20)
+	}
+
+	prod := write("prod.sql", rows("mailbox.prodmask-fixture.dev"))
+	code, stdout, stderr := run(app, "leak-check", "hash", "--key-file", path("leak.key"), "--dump", prod, "--out", path("h.json"))
+	if code != ExitOK || !strings.Contains(stdout, "\n  the rest of the dump  the dump looks cut short: compare will count it as not read\n") ||
+		strings.Count(stderr, "prodmask: warning: "+sqldump.WarnCutShort+"\n") != 1 {
+		t.Fatalf("hash: status %d\n%s%s", code, stdout, stderr)
+	}
+
+	staging := write("staging.sql", rows("elsewhere.invalid")+mysqldumpFoot)
+	for _, c := range []struct {
+		args []string
+		code int
+	}{{nil, ExitOK}, {[]string{"--fail-on", "critical"}, ExitError}, {[]string{"--fail-on", "low", "--fail-except", "the rest of the dump"}, ExitOK}} {
+		code, stdout, stderr := run(app, append([]string{"leak-check", "compare", "--key-file", path("leak.key"), "--hashes", path("h.json"), "--dump", staging}, c.args...)...)
+		if code != c.code || !strings.Contains(stdout, "the dump looks cut short on production") {
+			t.Errorf("compare %q: status %d, want %d\n%s%s", c.args, code, c.code, stdout, stderr)
+		}
+	}
+	if _, _, stderr := run(app, "leak-check", "hash", "-h"); !strings.Contains(stderr, `"the rest of the dump"`) {
+		t.Errorf("hash -h doesn't name the line:\n%s", stderr)
+	}
 }
 
 // A dump that never names its database, as mysqldump writes one database

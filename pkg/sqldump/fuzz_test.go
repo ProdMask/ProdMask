@@ -37,6 +37,7 @@ var fuzzSeeds = []string{
 		"INSERT INTO t (a, id) VALUES ('q',DEFAULT);REPLACE INTO t (b) VALUES (1);INSERT IGNORE INTO t () VALUES ();SET auto_increment_increment=2;INSERT INTO t (a) VALUES ('r');",
 	"INSERT INTO lost VALUES (1,'a');INSERT INTO lost (x, y) VALUES (1,2);INSERT INTO lost VALUES (1);INSERT INTO lost2 (a, a) VALUES (1,2);",
 	"CREATE TABLE t (a int, PRIMARY KEY (a));INSERT INTO t VALUES (NULL),(1) ON DUPLICATE KEY UPDATE a = 1;INSERT INTO t (SELECT 1);INSERT INTO t VALUES ROW(1);",
+	endHead + "CREATE TABLE t (a int);INSERT INTO t VALUES (1);\n" + endHead + "CREATE TABLE u (a int);" + endFoot,
 	"\x00\x01\xff\xfe(((()))),,,;;;'''\"\"\"```\\\\\\",
 }
 
@@ -94,8 +95,13 @@ func FuzzRead(f *testing.F) {
 		if st.Read+st.Known+st.Structure+st.Unread != st.Statements() || len(v.unread) != st.Unread {
 			t.Fatalf("counts disagree: %+v", st)
 		}
+		cut := v.hasWarning(WarnCutShort)
+		if st.CutShort != (cut || v.hasWarning(WarnEndsInside)) || !cut && len(st.CutIn) > 0 {
+			t.Fatalf("CutShort %v, CutIn %v, warnings %q", st.CutShort, st.CutIn, v.warns)
+		}
 		for _, w := range v.warns {
 			ok := w == WarnNoSQLMode || w == WarnUnknownCharset ||
+				w == WarnCutShort || w == WarnEndsInside ||
 				w == WarnDropAfterRows || w == WarnTruncateAfterRows ||
 				strings.HasPrefix(w, "the dump creates ") ||
 				strings.HasPrefix(w, "the keys of the table ") ||

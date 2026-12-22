@@ -62,6 +62,9 @@ func dumpRead(res *model.Result) string {
 		seconds(s.DurationMillis), passes)
 	switch d.Unread {
 	case 0:
+		if d.CutShort {
+			return line + "every statement in the file was read, but the dump looks cut short, see Warnings."
+		}
 		return line + "every statement was read."
 	case 1:
 		return line + "1 statement wasn't read, see Warnings."

@@ -117,6 +117,27 @@ func TestDumpLines(t *testing.T) {
 	}
 }
 
+// The read line of a dump that looks cut short doesn't stop at every statement
+// being read. With statements that weren't read it stays as it was: the line
+// points at the warnings already.
+func TestDumpReadLineCutShort(t *testing.T) {
+	for _, c := range []struct {
+		unread int
+		cut    bool
+		want   string
+	}{
+		{0, false, "; every statement was read."},
+		{0, true, "; every statement in the file was read, but the dump looks cut short, see Warnings."},
+		{1, true, "; 1 statement wasn't read, see Warnings."},
+		{2, true, "; 2 statements weren't read, see Warnings."},
+	} {
+		res := &model.Result{Dump: &model.DumpInfo{Statements: 3, Rows: 2, Unread: c.unread, CutShort: c.cut}, Summary: model.Summary{Tables: 1}}
+		if got := dumpRead(res); !strings.HasSuffix(got, c.want) {
+			t.Errorf("%d unread, cut short %v: %q, want %q at its end", c.unread, c.cut, got, c.want)
+		}
+	}
+}
+
 // A dump that never names its database has its name shown as "an unnamed
 // database": in the scan's Markdown title, and in the leak check's line on
 // the hash file. A named one shows as before.

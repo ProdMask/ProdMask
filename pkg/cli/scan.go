@@ -51,6 +51,8 @@ func runScan(ctx context.Context, env *Env, args []string) int {
 	database := fs.String("database", "", "with --dump: the database to scan, when the file holds several")
 	timeout := fs.Duration("timeout", 10*time.Second, "server-side time limit for each statement")
 	failOn := fs.String("fail-on", "none", "exit with status 3 if anything at or above this severity is found:\nnone, low, medium, high or critical")
+	var failExcept listFlag
+	fs.Var(&failExcept, "fail-except", "with --dump: \"the rest of the dump\" lets a dump that looks cut short pass --fail-on,\nfor a file cut on purpose, such as one piece of a split dump. It takes no other value")
 	verbose := fs.Bool("verbose", false, "also show low-confidence matches and inferred relationships, and the evidence,\nkinds of data and side-effect sentences the report otherwise shortens")
 	noColor := fs.Bool("no-color", false, "plain text report without colours (also: $NO_COLOR); the report fits\nthe terminal's width, at most 100 columns, or $COLUMNS when set")
 	usage := `Usage: prodmask scan [flags]
@@ -70,8 +72,9 @@ each table, the ones a scan of a database reads. It judges the names and values
 that are in the file. It doesn't check side effects (those read live settings
 and queues through a server), the bodies of triggers, routines, events and
 views, or IDENTIFIED BY passwords. A statement it can't read is listed in the
-report and fails --fail-on with status 1, after the report. --dsn, --project,
---timeout, --meta-sample-rows and --config-out don't go with --dump.
+report and fails --fail-on with status 1, after the report. So does a dump that
+looks cut short, unless --fail-except "the rest of the dump" is given. --dsn,
+--project, --timeout, --meta-sample-rows and --config-out don't go with --dump.
 `
 	if ok, code := parseQuiet(env, "scan", fs, usage, args); !ok {
 		return code
@@ -94,8 +97,15 @@ report and fails --fail-on with status 1, after the report. --dsn, --project,
 	// given.
 	given := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
-	if given["database"] && !given["dump"] {
-		return usageErr("--database goes with --dump")
+	for _, f := range []string{"database", "fail-except"} {
+		if given[f] && !given["dump"] {
+			return usageErr("--%s goes with --dump", f)
+		}
+	}
+	for _, v := range failExcept {
+		if !strings.EqualFold(v, model.RestOfDump) {
+			return usageErr("the value of --fail-except isn't valid: the only one it takes is %q", model.RestOfDump)
+		}
 	}
 	if given["dump"] {
 		for _, f := range []string{"dsn", "project", "timeout", "meta-sample-rows", "config-out"} {
@@ -131,7 +141,7 @@ report and fails --fail-on with status 1, after the report. --dsn, --project,
 	if given["dump"] {
 		return runScanDump(ctx, env, dumpScan{
 			path: *dump, database: *database, format: *format, out: *out, verbose: *verbose, noColor: *noColor,
-			threshold: threshold, failOn: *failOn,
+			threshold: threshold, failOn: *failOn, cutOK: given["fail-except"],
 			opts: scan.Options{SampleRows: *sampleRows, Samples: !*noSamples, Preset: *presetName, Version: env.App.Version},
 		})
 	}
@@ -254,14 +264,14 @@ report and fails --fail-on with status 1, after the report. --dsn, --project,
 		fmt.Fprintln(stderr, "Report written.")
 	}
 
-	return scanStatus(stderr, res, threshold, *failOn)
+	return scanStatus(stderr, res, threshold, *failOn, false)
 }
 
 // scanStatus prints the last word on stderr, so a CI log carries it even when
 // the report goes to a file, and works out the exit status of a scan of a
 // database or a dump. A gate fails closed whenever the scan couldn't look. A CI
 // log can be public, so its lines hold counts and reasons, and never a name.
-func scanStatus(stderr io.Writer, res *model.Result, threshold model.Severity, failOn string) int {
+func scanStatus(stderr io.Writer, res *model.Result, threshold model.Severity, failOn string, cutOK bool) int {
 	if threshold == model.SeverityNone {
 		return ExitOK
 	}
@@ -300,6 +310,13 @@ func scanStatus(stderr io.Writer, res *model.Result, threshold model.Severity, f
 	if line := unfinishedLine(res.Unfinished, threshold, failOn); line != "" {
 		fmt.Fprintln(stderr, line)
 		return ExitError
+	}
+	if res.Dump != nil && res.Dump.CutShort {
+		if !cutOK {
+			fmt.Fprintf(stderr, "prodmask: the dump looks cut short, so the check at --fail-on %s is incomplete and the gate fails: see the report. For a file cut on purpose, such as one piece of a split dump, add --fail-except %q.\n", failOn, model.RestOfDump)
+			return ExitError
+		}
+		fmt.Fprintf(stderr, "prodmask: the dump looks cut short, so the check at --fail-on %s covers only what the file holds: see the report.\n", failOn)
 	}
 	return ExitOK
 }

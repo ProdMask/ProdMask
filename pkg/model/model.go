@@ -560,6 +560,9 @@ type DumpInfo struct {
 	// aren't judged: CREATE and ALTER USER, GRANT ... IDENTIFIED BY and SET
 	// PASSWORD.
 	Users int `json:"user_statements"`
+	// CutShort says that the dump looks cut short: an inference from how the
+	// file ends, never a certainty.
+	CutShort bool `json:"cut_short,omitempty"`
 }
 
 // DumpBodies counts the bodies of a dump file that aren't judged, each view

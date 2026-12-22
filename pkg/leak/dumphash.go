@@ -20,6 +20,10 @@ var (
 	ErrDumpSQLMode       = errors.New("the dump's SQL mode became unknown part-way, so the rest of it wasn't read and no sample of the dump can be trusted")
 )
 
+// whyCutShort is why model.RestOfDump is left out of the hash file: the tables
+// after the end of a dump that looks cut short were never scanned.
+const whyCutShort = "the dump looks cut short"
+
 // dumpTableBytes is the bytes of values a table's sample may hash.
 const dumpTableBytes = 64 << 20
 
@@ -171,6 +175,11 @@ func HashDump(ctx context.Context, open func() (io.ReadCloser, error), key Key, 
 				f.LeftOut = append(f.LeftOut, model.LeakLeftOut{Location: s.location(), Why: stoppedTableUnread, NotRead: true})
 			}
 		}
+	}
+	// With no column there is no file, and this line would turn seal's error
+	// into one about columns that couldn't be sampled.
+	if res.Dump != nil && res.Dump.CutShort && len(f.Columns) > 0 {
+		f.LeftOut = append(f.LeftOut, model.LeakLeftOut{Location: model.RestOfDump, Why: whyCutShort, NotRead: true})
 	}
 	return r.seal(res)
 }

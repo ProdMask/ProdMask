@@ -249,12 +249,26 @@ func TestHashDumpFailsClosed(t *testing.T) {
 			t.Errorf("%s: file %v, error %v", c.name, f != nil, err)
 		}
 	}
-	// An unread statement of a table that isn't sampled, or of another database, costs nothing.
-	for _, text := range []string{
-		base + tableOf("other") + "INSERT INTO `other` SELECT * FROM `other`;\n",
+	// An unread statement of a table with nothing sampled doesn't stop hash: the
+	// table is left out as not read, so compare's gate fails until --fail-except
+	// names it.
+	const logs = "CREATE TABLE `logs` (`id` int NOT NULL, `n` int DEFAULT NULL, PRIMARY KEY (`id`));\nINSERT INTO `logs` VALUES (1,7);\n"
+	for _, c := range []struct {
+		text string
+		want model.LeakLeftOut
+	}{
+		{base + tableOf("other") + "INSERT INTO `other` SELECT * FROM `other`;\n",
+			model.LeakLeftOut{Location: "other.email", Why: "a statement of this table in the dump wasn't read", NotRead: true}},
+		{base + logs + "INSERT INTO `logs` SELECT * FROM `logs`;\n",
+			model.LeakLeftOut{Location: "logs", Why: "the scan could not read all of this table", NotRead: true}},
 	} {
-		if _, _, err := hashDump(t, text, HashDumpOptions{}); err != nil {
+		f, _, err := hashDump(t, c.text, HashDumpOptions{})
+		if err != nil {
 			t.Errorf("%v", err)
+			continue
+		}
+		if !slices.Equal(f.LeftOut, []model.LeakLeftOut{c.want}) {
+			t.Errorf("left out %+v, want %+v alone", f.LeftOut, c.want)
 		}
 	}
 }

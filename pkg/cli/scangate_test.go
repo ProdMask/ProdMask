@@ -340,9 +340,13 @@ func TestScanStatus(t *testing.T) {
 		{"a dump's unread statement", model.Result{Database: "shop", Dump: unread, Tables: listed("table")}, high, ExitError,
 			"prodmask: 1 statement of the dump wasn't read, so the check at --fail-on high is incomplete and the gate fails: see the report.\n"},
 		{"an unread statement of another database", model.Result{Database: "blog", Dump: unread, Tables: listed("table")}, high, ExitOK, ""},
+		{"a dump that looks cut short", model.Result{Dump: &model.DumpInfo{CutShort: true}, Tables: listed("table")}, high, ExitError,
+			"prodmask: the dump looks cut short, so the check at --fail-on high is incomplete and the gate fails: see the report. For a file cut on purpose, such as one piece of a split dump, add --fail-except \"the rest of the dump\".\n"},
+		{"the same with no tables", model.Result{Dump: &model.DumpInfo{CutShort: true}}, high, ExitError,
+			"prodmask: the dump holds no tables of this database, so the --fail-on high gate fails.\n"},
 	} {
 		var b strings.Builder
-		if code := scanStatus(&b, &c.res, c.failOn, c.failOn.String()); code != c.code || b.String() != c.said {
+		if code := scanStatus(&b, &c.res, c.failOn, c.failOn.String(), false); code != c.code || b.String() != c.said {
 			t.Errorf("%s: status %d, want %d, and it says\n%swant\n%s", c.name, code, c.code, b.String(), c.said)
 		}
 	}

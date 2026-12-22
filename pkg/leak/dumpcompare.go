@@ -33,6 +33,8 @@ var ErrNotADump = errors.New("the file given to --dump holds no SQL statement th
 const (
 	stoppedTableUnread = "a statement of this table in the dump wasn't read"
 	stoppedAnyUnread   = "a statement in the dump wasn't read, and its table can't be told"
+	stoppedCutShort    = "the dump looks cut short at this table"
+	stoppedCutNoRow    = "the dump looks cut short, and it holds no row of this table"
 )
 
 // maxDumpWarnings is how many of the reader's warnings a report keeps.
@@ -71,6 +73,7 @@ type dumpTable struct {
 	final  *model.Table // the structure as the dump leaves it
 	rows   int64
 	unread bool // a statement of the table wasn't read
+	cut    bool // the dump looks cut short at the table
 
 	// The binding is the targets' places in one structure.
 	bound   *model.Table
@@ -180,6 +183,13 @@ func CompareDump(ctx context.Context, r io.Reader, f *File, key Key, opts Compar
 			return nil, ErrNotADump
 		}
 	}
+	// Only in the database that was read; accept would take another one for a
+	// mistake.
+	for _, k := range stats.CutIn {
+		if dt := d.find(k.Table); dt != nil && d.dbSet && strings.EqualFold(k.Database, d.db) {
+			dt.cut = true
+		}
+	}
 	timedOut := false
 	if rerr != nil {
 		switch {
@@ -215,6 +225,11 @@ func CompareDump(ctx context.Context, r io.Reader, f *File, key Key, opts Compar
 			why = stoppedTableUnread
 		case d.stopAll:
 			why = stoppedAnyUnread
+		case dt.cut:
+			why = stoppedCutShort
+		case stats.CutShort && dt.rows == 0:
+			// Its rows may come later: a file can hold every structure first.
+			why = stoppedCutNoRow
 		}
 		c.RowsRead = dt.rows
 		if why != "" {
@@ -349,7 +364,9 @@ func (d *dumpRead) accept(db string) bool {
 func (d *dumpRead) Header(h sqldump.Header) { d.hdr = h }
 
 func (d *dumpRead) Warning(w sqldump.Warning) {
-	if len(d.warnings) >= maxDumpWarnings {
+	// The reader sends the cut-short warnings last, and they're kept whatever
+	// came before them.
+	if len(d.warnings) >= maxDumpWarnings && w.Text != sqldump.WarnCutShort && w.Text != sqldump.WarnEndsInside {
 		d.skipped++
 		return
 	}
@@ -502,7 +519,7 @@ func (d *dumpRead) info(st sqldump.Stats, sampleRows, columns int) *model.DumpIn
 	info := &model.DumpInfo{
 		File: d.opts.File, Compression: d.opts.Compression, Bytes: st.Bytes, Producer: d.hdr.Producer,
 		Statements: st.Statements(), ByKind: map[string]int{}, Rows: st.Rows, Defaults: st.DefaultsNoLiteral,
-		Unread: st.Unread, SampleRows: n, Judged: report.LeakDumpJudged(columns, n),
+		Unread: st.Unread, SampleRows: n, Judged: report.LeakDumpJudged(columns, n), CutShort: st.CutShort,
 	}
 	for k, c := range st.ByKind {
 		info.ByKind[string(k)] = c

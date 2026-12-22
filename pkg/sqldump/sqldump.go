@@ -118,6 +118,8 @@ var Reasons = []Reason{
 // MySQL's list; a name that isn't on the list is never printed.
 const (
 	WarnNoSQLMode      = "the dump doesn't set its SQL mode, so it was read as a server with default settings reads it"
+	WarnCutShort       = "the dump looks cut short: a dump in the file has its tool's first lines but not the lines that tool writes at the end, so rows or tables may be missing"
+	WarnEndsInside     = "the dump looks cut short: the file ends inside a statement, so rows or tables after it may be missing"
 	WarnUnknownCharset = "the dump uses an unknown character set, so the statements under it were not read; dump with --default-character-set=utf8mb4"
 	warnCharsetFormat  = "the dump uses the character set %s, which the reader doesn't decode, so the statements under it were not read; dump with --default-character-set=utf8mb4"
 	warnUsersFormat    = "the dump creates %d database %s; an IDENTIFIED BY clause can hold a password"
@@ -245,7 +247,16 @@ type Stats struct {
 	// PASSWORD.
 	Views int
 	Users int
+	// CutShort says that the dump looks cut short: an inference from how the
+	// file ends, sent as a warning too. CutIn holds the tables such dumps
+	// stopped in, the first 100; one that stopped between two tables adds
+	// none.
+	CutShort bool
+	CutIn    []CutTable
 }
+
+// CutTable names a table a dump stopped in.
+type CutTable struct{ Database, Table string }
 
 // Statements is how many statements were counted.
 func (s Stats) Statements() int { return s.Read + s.Known + s.Structure + s.Unread }

@@ -93,9 +93,13 @@ It needs no server. The file is read once, plain or gzip, by the same reader as 
 - unreadable: a view, a binary column, or a table the dump gives rows for but never creates and whose INSERTs name no columns;
 - stopped by `--max-time`;
 - stopped because a statement of its table wasn't read: an `INSERT ... SELECT`, for example, or a form the reader doesn't follow. The columns of the other tables are still read;
+- stopped because the dump [looks cut short](dump-check.md#a-dump-that-looks-cut-short) and this is the table it stopped in, or, in a dump made with `--skip-add-locks`, the last one, which may be whole. Tables before it are read in whole, and tables after it are not in the dump or have no row in it;
+- stopped because the dump looks cut short, and creates the table but holds no row of it: its rows may come later, as in a file that holds every table's structure first (`mysqldump --no-data`, then `mysqldump --no-create-info`). A table emptied on purpose is stopped too in such a dump;
 - stopped because a statement wasn't read and its table can't be told, which stops every column.
 
-A match still exits 3 first. An unread statement of a table the hash file doesn't name, or of another database than the one read, costs nothing. A file that is cut short or a gzip that is damaged gives the report of what was read, then exit 1 whatever `--fail-on` says, and a file with no SQL statement the reader recognises gives exit 1 and no report.
+For a dump cut on purpose, `--fail-except` with the name of each table whose columns are stopped or not in the dump lets the gate pass. It also keeps a real value found in such a table from failing the gate, so read those tables' lines in the report. `the rest of the dump` isn't for the dump that's read here, but for [a hash file made from a cut one](#hash-from-a-dump).
+
+A match still exits 3 first. An unread statement of a table the hash file doesn't name, or of another database than the one read, costs nothing. A gzip file that ends early or is damaged gives the report of what was read, then exit 1 whatever `--fail-on` says. A file whose SQL ends inside a statement stops the columns of that statement's table, or every column if its table can't be told, as any unread statement does, and nearly always gets the warning that the dump looks cut short. A dump that stops once every column the hash file names was read has the warning alone, and the gate passes. One cut that loses rows of a table the hash file names passes in the same way: when several dumps in the file each hold some rows of that table, as `mysqldump --where` splits them, and a later one stops before it reaches it. A file with no SQL statement the reader recognises gives exit 1 and no report.
 
 ### Hash from a dump
 
@@ -120,7 +124,9 @@ The hash file has the same format as one made on a database, and its database is
 **Failing closed.** `hash --dump` has no gate of its own, so it uses `compare`'s:
 
 - a statement of a sampled table that the reader couldn't read puts that table's columns in the file's left-out list as not read. `compare` counts them as unchecked, so `--fail-on` fails against that file;
-- a statement that wasn't read and whose table can't be told, an SQL mode the reader can't work out, or a file whose size or modification time changed while it was read, stops the command with status 1 and no file, since no sample can be trusted. An unread statement of a table that isn't sampled, or of another database than the one read, costs nothing.
+- a statement that wasn't read, of a table of that database with nothing sampled, puts the table in the left-out list as not read too, since a column of it may have gone unflagged. `hash` still writes the file, and `--fail-on` fails against it until `--fail-except` names the table;
+- a dump that [looks cut short](dump-check.md#a-dump-that-looks-cut-short) puts one line in the left-out list, `the rest of the dump`, as not read: the tables after its end were never scanned, so no column of theirs is in the file. The table the dump stopped in can be short of rows as well, and its columns still read as sampled whole. `--fail-on` fails against that file until `--fail-except "the rest of the dump"` says the file is what was meant, such as one piece of a split dump. A file that ends inside a statement looks cut short too, so it gets this line as well, if that statement's table can be told;
+- a statement that wasn't read and whose table can't be told, an SQL mode the reader can't work out, or a file whose size or modification time changed while it was read, stops the command with status 1 and no file, since no sample can be trusted. An unread statement of another database than the one read costs nothing.
 
 ## The key
 
@@ -216,6 +222,8 @@ Without `--fail-on`, `compare` exits 0 unless it read nothing at all. With it:
 - whose production sample was cut short, or which production couldn't sample at all, with no match;
 - on a table the scan couldn't read all of on production, since some of its columns may have gone unflagged;
 - a rare key of a key/value table the sample couldn't reach.
+
+It's status 1 as well while the hash file holds `the rest of the dump`, the line `hash --dump` leaves when production's dump [looks cut short](dump-check.md#a-dump-that-looks-cut-short).
 
 A match counts whatever its line says, including "all of these could be chance". `--fail-except` is the way out, and it's explicit: `--fail-except wp_options.option_value[store_phone]` for the shop's own phone number in a settings row, or a whole table dropped on purpose. The column is still read and reported.
 

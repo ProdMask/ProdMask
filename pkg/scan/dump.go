@@ -804,7 +804,7 @@ func dumpInfo(opts DumpOptions, st sqldump.Stats, p *pass1, samples bool) *model
 	info := &model.DumpInfo{
 		File: opts.File, Compression: opts.Compression, Bytes: st.Bytes, Producer: p.hdr.Producer,
 		Statements: st.Statements(), ByKind: map[string]int{}, Rows: st.Rows, Defaults: st.DefaultsNoLiteral,
-		Unread: st.Unread, SampleRows: opts.SampleRows,
+		Unread: st.Unread, SampleRows: opts.SampleRows, CutShort: st.CutShort,
 	}
 	for k, n := range st.ByKind {
 		info.ByKind[string(k)] = n

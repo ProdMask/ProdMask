@@ -85,6 +85,18 @@ Each one is listed in the report, under Warnings, with its line, its kind and wh
 
 The first 100 are listed, then a count. The reasons are a closed list: a statement kind it doesn't read (`UPDATE`, `LOAD DATA`, `CREATE TEMPORARY TABLE`), an expression in a row (`CONCAT(…)`, `NOW()`), a form of `INSERT` it doesn't read (`INSERT … SELECT`, `ON DUPLICATE KEY UPDATE`), a row with too many or too few values, a character set it doesn't decode, a file that ends inside a statement or inside quotes, an identifier longer than 256 bytes, an `ALTER TABLE` it doesn't follow, a table created twice with other columns, more than one statement before the delimiter (the `mysql` client sends everything up to the delimiter as one query, and the server runs each statement in it; when one after a `;` is a `SET`, `USE` or `DELIMITER`, the rest of the file isn't read either), a version comment some servers skip, where skipping it changes the statement (when skipping it can change the database, the SQL mode or the character set, the rest of the file isn't read either), and two that leave the rest of the file unread from that statement on: an SQL mode it can't work out, and a command of the `mysql` client's own, such as `\g` or a `use db` line with no `;`.
 
+### A dump that looks cut short
+
+A `mysqldump` or `mariadb-dump` that fails part-way closes the `INSERT` it was writing and stops, so every statement in the file reads, and through a pipe such as `mysqldump | gzip` its exit status is lost. So the reader looks for the end such a dump has. Under the first comment line of `mysqldump`, `mariadb-dump` or `mysqldump-php`, a dump saves settings at its start (`SET @OLD_SQL_MODE=@@SQL_MODE` and the like). A whole one puts them back at its end and closes with `-- Dump completed`. A dump with neither gets the warning that it looks cut short, and so does nearly any file that ends inside a statement. The JSON report then has `"cut_short": true` under `dump`. Several dumps in one file are each checked.
+
+`scan --fail-on` fails on such a dump even when it finds nothing, with status 1, since what's missing could hold a finding. For a file that was cut on purpose, such as one piece of a split dump, `--fail-except "the rest of the dump"` lets the gate pass, with a line on standard error; a finding or a statement that wasn't read still fails it. The last piece of a split dump usually holds such a statement, as it puts back an SQL mode that only the first piece saved, so check a dump before it's split if you can. `leak-check` counts what may be missing as not read. Its `compare` takes the same words for a hash file made from such a dump, but not for the dump it reads: see [the leak check](leak-check.md#a-dump-file).
+
+It's an inference from what the file holds:
+
+- A dump with nothing to go by isn't judged, and a cut between two of its statements isn't seen: one made with `--compact` or `--skip-comments`, by phpMyAdmin or another tool, or written by hand.
+- A dump whose tool wrote its end after an error isn't seen either: `mysqldump --force` goes on past the error, and some failures before the first table still write the last lines.
+- A piece of a dump that a splitter cut, with the dump's first lines and not its last, looks cut short too. So does a dump whose last lines were removed by hand, and a file whose last statement has no `;` after it.
+
 ### Options
 
 | Flag | |
@@ -93,13 +105,14 @@ The first 100 are listed, then a count. The reasons are a closed list: a stateme
 | `--database NAME` | the database to scan, when the file holds tables of several |
 | `--sample-rows N` | rows judged of each table (default 300) |
 | `--no-samples` | judge names only, and read the file once |
+| `--fail-except "the rest of the dump"` | let a dump that [looks cut short](#a-dump-that-looks-cut-short) pass `--fail-on`; the flag takes no other value |
 | `--preset`, `--format`, `--out`, `--force`, `--fail-on`, `--verbose`, `--no-color` | as for a database |
 
 These don't go with `--dump`, and give exit status 2: `--dsn` and `--project`, `--timeout` and `--meta-sample-rows` (which don't apply), `--config-out` (the starter config is for a copy made by reading the database), and `-` in place of a path. `$PRODMASK_DSN` isn't read, and a line on standard error says so when it's set.
 
 ## The gate
 
-`--fail-on` works as it does on a database: a finding fails the gate, and so does a file with nothing to judge (no tables of the database, or only views) or a statement that wasn't read.
+`--fail-on` works as it does on a database: a finding fails the gate, and so does a file with nothing to judge (no tables of the database, or only views), a statement that wasn't read, or a dump that [looks cut short](#a-dump-that-looks-cut-short).
 
 It fails on any column named or shaped like personal data or a secret whose finding is at or above `--fail-on`, so it suits a dump meant to leave personal data out altogether, such as an export of a shop's product tables alone. A masker's fakes keep their shape, and an emptied column keeps its name, so gate a masked dump on [the leak check](leak-check.md#a-dump-file) instead.
 
@@ -108,10 +121,11 @@ It fails on any column named or shaped like personal data or a secret whose find
 | a finding at or above `--fail-on` | 3, whatever else is unread |
 | no such finding, and no tables of the database or only views | 1, after the report, with a line on standard error |
 | no such finding, and a statement was left unread | 1, after the report, with a line on standard error |
-| everything read, nothing at the threshold | 0 |
+| none of these, and the dump looks cut short | 1, after the report, with a line on standard error; with `--fail-except "the rest of the dump"` 0, still with a line |
+| none of these: everything read, nothing at the threshold | 0 |
 | no `--fail-on` | 0; the report lists everything |
-| a file with no rows | judged by names alone, with the warning that no values were judged: 3 if a name is a finding at or above `--fail-on`, else 0 |
-| unread statements of another database than the one checked | not counted |
+| a file with no rows | judged by names alone, with the warning that no values were judged: 3 if a name is a finding at or above `--fail-on`, else as above |
+| unread statements of another database than the one checked | not counted, but a file that ends inside one looks cut short |
 | an unread statement whose database can't be told | counted |
 | a gzip file that ends early or is damaged | 1, after the report of what was read, whatever `--fail-on` says |
 | a file that isn't a dump | 1, with no report |

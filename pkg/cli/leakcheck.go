@@ -199,9 +199,10 @@ twice to scan it and once to sample it, up to 3,000 rows of each flagged table
 and 3,000 values of each flagged key, spread over the file. FILE is a path, so
 not - for standard input, and --timeout doesn't apply. A statement of a sampled
 table that the reader can't read leaves that table's columns out as not read,
-which fails compare's --fail-on. A statement whose table can't be told, an SQL
-mode the reader can't work out, or a file that changes while it's read stops the
-command with exit 1 and no file.
+and a dump that looks cut short leaves out "the rest of the dump"; either fails
+compare's --fail-on until --fail-except names it. A statement whose table can't
+be told, an SQL mode the reader can't work out, or a file that changes while
+it's read stops the command with exit 1 and no file.
 
 Treat the file as personal data until you delete it. Whoever holds the key and
 the file can test a guess against it.
@@ -353,8 +354,10 @@ staging: never point it at production.
 
 With --dump it reads every value of those columns in a dump file, once, with no
 server. A statement the reader can't read stops the columns of its table, or all
-of them when its table can't be told; a column that isn't read in full fails
---fail-on. --timeout doesn't apply, and --max-time does.
+of them when its table can't be told. A dump that looks cut short stops the
+columns of the table it stopped in, and of any table it creates and holds no
+row of. A column that isn't read in full fails --fail-on.
+--timeout doesn't apply, and --max-time does.
 
 Exit status: 0 done, 1 error, nothing read, or with --fail-on a column that
 couldn't be checked in full, 2 bad usage, 3 a sampled value at or above --fail-on

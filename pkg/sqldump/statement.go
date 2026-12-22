@@ -144,8 +144,12 @@ func (st *stmt) pull() token {
 }
 
 // watchEffects notes a := or a function call in a SET's value: anything but
-// CONCAT and REPLACE, which the reader evaluates and which set nothing.
+// CONCAT and REPLACE, which the reader evaluates and which set nothing. It
+// also hands a variable's name to the end check.
 func (st *stmt) watchEffects(t token) {
+	if t.kind == tokVar {
+		st.r.noteBack(t.text)
+	}
 	if t.isSym('=') && st.fxPrev == ':' || t.isSym('(') && st.fxPrev == 'f' {
 		st.fx = true
 	}

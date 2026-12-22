@@ -28,8 +28,10 @@ func validFact(s string, spaces bool) bool {
 	return true
 }
 
-// onComment is the lexer's hook for the comments at the top of the file.
+// onComment is the lexer's hook for the file's line comments. Those at the
+// top hold the header.
 func (r *reader) onComment(text []byte, line int) {
+	r.noteComment(text)
 	if r.hdrSent || line > maxHeaderComment {
 		return
 	}
@@ -45,7 +47,6 @@ func (r *reader) sendHeader() {
 		return
 	}
 	r.hdrSent = true
-	r.lx.onComment = nil
 	r.v.Header(r.hdr)
 }
 

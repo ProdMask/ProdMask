@@ -26,6 +26,10 @@ National IDs in `INT` and `BIGINT` columns, such as `ssn` or `cpf`, and phone nu
 
 The starter config now comments out the rule for a secret found by its format alone eight levels deep in a stored value, such as a webhook address in a page builder's nested sections. The scan's paths end there, so its `null` emptied everything below, the page's text too. If your `prodmask.yml` has such a line, delete it. The report still lists the finding.
 
+A dump that looks cut short now fails `scan --dump --fail-on`, and can fail `leak-check compare --fail-on`, since tables and rows may be missing from it. That's a dump under the first line of `mysqldump`, `mariadb-dump` or `mysqldump-php` that neither puts its saved settings back nor ends with `-- Dump completed`, and nearly any file that ends inside a statement. The scan ends with status 1 on it when it found nothing at or above `--fail-on`. Until now it could end with 0, such as where the dump stopped between two statements, or inside an `INSERT` into another database's table. `leak-check hash --dump` lists `the rest of the dump` as not read, and `leak-check compare --dump` reports the columns of the table the dump stopped in, and of any table it creates and holds no row of, as stopped.
+
+For a file cut on purpose, such as one piece of a split dump, `--fail-except "the rest of the dump"` lets the gate pass in `scan --dump`, where the flag is new, and in `compare` against such a hash file. A finding or a statement that wasn't read still fails the scan. `compare --dump` doesn't take those words for the dump it reads. There you name each table that's stopped or missing, and then a real value found in one of them doesn't fail the gate either.
+
 ## v0.18.2
 
 `prodmask scan` warns about a table whose columns the server doesn't list, such as one the login can't read, and `leak-check hash` leaves that table out as not read. So a `compare --fail-on` gate that passed may fail.

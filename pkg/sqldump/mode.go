@@ -162,6 +162,7 @@ func (r *reader) setOne(st *stmt) {
 		}
 		r.setCharset(v.s, v.def)
 	default: // a user variable
+		r.noteSave(target)
 		if v.ok && len(v.s) <= maxSetText {
 			if _, exists := r.vars[target]; exists || len(r.vars) < maxVars {
 				r.vars[target] = v.s

@@ -86,6 +86,8 @@ type reader struct {
 
 	stop bool
 
+	e endCheck
+
 	num  []byte // the text of the last number read
 	conv []byte // a hex literal converted from latin1
 }
@@ -113,6 +115,8 @@ func newReader(ctx context.Context, src io.Reader, v Visitor, opts Options) *rea
 		shown:    map[string]bool{},
 		views:    map[tableKey]struct{}{},
 		dbSpell:  map[string]string{},
+
+		e: endCheck{open: map[string]struct{}{}},
 	}
 	r.stats.ByKind = map[Kind]int{}
 	r.lx = newLexer(ctx, cr, opts.MaxChars)
@@ -199,6 +203,7 @@ func (r *reader) end() {
 	if !r.mode.literal && r.stats.Statements() > 0 {
 		r.v.Warning(Warning{Text: WarnNoSQLMode})
 	}
+	r.endVerdict()
 }
 
 // finish counts a statement and reports it when it is unread. It reads the
@@ -238,6 +243,7 @@ func (r *reader) finish(st *stmt, class Class, why Reason) {
 			f()
 		}
 	}
+	r.noteStatement(st)
 	r.stats.ByKind[st.kind]++
 	switch class {
 	case ClassRead:

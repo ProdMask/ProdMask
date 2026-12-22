@@ -501,7 +501,7 @@ func (lx *lexer) readLine(limit int) []byte {
 }
 
 // lineComment skips a "-- " or "#" comment, offering its start to the
-// header reader when one is listening.
+// reader's hook when there is one.
 func (lx *lexer) lineComment() {
 	line := lx.line
 	lx.star = false
