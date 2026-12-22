@@ -87,7 +87,7 @@ Each rule in `tables`, `rules` and `rows` names one of these:
 | `redact` | generated text of about the same length |
 | `fake_email`, `fake_phone`, `fake_name`, `fake_first_name`, `fake_last_name`, `fake_username` | a generated value of that kind |
 | `fake_street`, `fake_postcode`, `fake_city`, `fake_company` | a generated address part or company name |
-| `fake_iban`, `fake_ip`, `fake_user_agent`, `fake_date` | a generated IBAN, IP address, browser user agent, or a date moved by up to a year (one that reads either way, such as 05/06/1990, moves by whole years) |
+| `fake_iban`, `fake_ip`, `fake_user_agent`, `fake_date` | a generated IBAN, IP address, browser user agent, or a date moved by up to a year (one that reads either way, such as 05/06/1990, moves by whole years); a time of day other than midnight is replaced too |
 | `test_card` | a card number payment providers publish for testing; in a unique column, a valid number that starts as one does |
 | `fake_number` | a generated number of the original's shape, within the column's range, for a number column (see below) |
 | `staging_password` | the staging password, hashed the way the original was |
@@ -110,6 +110,18 @@ The starter config writes one entry per table that needs a rule:
   - `paths:` masks for paths inside a JSON or PHP-serialized value;
   - `rows:` masks for some rows only, each with a `where` condition;
   - `name:` a rule for the key's own name, when the name holds personal data.
+
+A `rows:` rule replaces the mask above it in the rows its condition matches:
+
+```yaml
+tables:
+  wp_comments:
+    columns:
+      comment_author_IP:
+        mask: fake_ip
+        rows:
+          - { where: "comment_approved = 'spam'", mask: empty }
+```
 
 Weak matches are written commented out, and so are suggestions such as emptying a table that looks like a cache.
 
@@ -172,6 +184,23 @@ Numbers, dates, enums and key columns are kept in every class, unless a rule say
   5. everything else is customer data: orders, drafts, private posts, privacy requests, form entries and every post type no rule names;
 - `postmeta` rows take their post's class.
 
+**WooCommerce**, **Magento 2** and **Laravel** come with their classes too:
+
+- WooCommerce, beside WordPress's own tables:
+  - orders, with their addresses, items and lookups, customers, download permissions, the download log, stock notifications and scheduled actions are customer data;
+  - product and category lookups, product attributes and download directories are content;
+  - tax rates, shipping zones, webhooks and admin notes are settings, with the webhooks' secrets and delivery URLs cleared;
+  - sessions, REST API keys, saved payment methods, reserved stock, rate limits and the other logs are transient.
+- Magento 2:
+  - customers, their addresses, quotes, orders, invoices, shipments, credit memos, reviews, newsletter subscribers and admin accounts are customer data;
+  - products, categories, stock, CMS pages and blocks, URL rewrites, email and newsletter templates, checkout agreements and variables are content;
+  - configuration, stores, attributes, customer groups, order statuses, taxes, cart price rules, themes and layouts are settings;
+  - sessions, tokens, visitor and report logs, caches, queue messages and cron jobs are transient.
+- Laravel:
+  - `users`, `notifications` and Cashier's subscriptions are customer data;
+  - `migrations`, `roles`, `permissions` and Passport's clients are settings, with the clients' secrets cleared;
+  - sessions, password resets, API tokens, queue jobs, the cache, and Telescope's and Pulse's records are transient.
+
 Any other table is customer data. `prodmask plan` lists the tables and post types that fell to customer data, with row counts, so you can see what to change.
 
 `classes:` sets a class for a table, or row rules for it, which come before the preset's:
@@ -182,6 +211,8 @@ classes:
   wp_posts:
     - { where: "post_type = 'event' AND post_status = 'publish'", class: content }
 ```
+
+Row rules replace the class Pro gives a whole table: the rows none of them matches are customer data. To keep the other rows of a content table as content, add a rule that matches them.
 
 ### Published content
 
