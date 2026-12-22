@@ -29,8 +29,8 @@ type rule struct {
 	mask    string
 	comment string
 	// low rules are written commented out: those with only low-confidence
-	// evidence, and those on a short unique column whose rule prodmask Pro
-	// chooses.
+	// evidence, those on a short unique column whose rule prodmask Pro
+	// chooses, and those of a deepSecret.
 	low bool
 }
 
@@ -39,6 +39,11 @@ type rule struct {
 // apart and uncommenting the line would stop prodmask Pro's plan at it.
 const leaveToPro = "prodmask Pro chooses the rule here: no rule this short keeps a unique column apart, " +
 	"so Pro picks one and the copy keeps it unique; leave this line commented"
+
+// cutPath ends the comment on the line of a secret found by its format alone
+// on a cut path (see deepSecret).
+const cutPath = "the scan's paths end at this depth, so a rule would empty everything below it; " +
+	"prodmask Pro clears the secret itself; leave this line commented"
 
 // proDefaults says what prodmask Pro does with the values of keys and paths
 // the starter can't write a rule for, in the notes that stand for them.
@@ -98,10 +103,23 @@ func (t *tableConf) commentOnly() bool {
 	return t.action == "" && !anyRules(t.columns) && !anyRules(t.keys)
 }
 
+// deepSecret reports a secret that only its format shows, on a path the scan
+// cut. One such value is enough for a finding, whatever share of the values it
+// is, and a rule would empty them all: a webhook in one widget would clear that
+// level of every page.
+func deepSecret(f model.Finding) bool {
+	return f.Category == model.CatSecret && f.Source == "value" && detect.CutHere(f.Path)
+}
+
+// weak reports whether a finding is too little for a live line.
+func weak(f model.Finding) bool {
+	return f.Confidence == model.ConfidenceLow || deepSecret(f)
+}
+
 // better reports whether finding a should decide the mask over b.
 func better(a, b model.Finding) bool {
-	if (a.Confidence == model.ConfidenceLow) != (b.Confidence == model.ConfidenceLow) {
-		return b.Confidence == model.ConfidenceLow
+	if weak(a) != weak(b) {
+		return weak(b)
 	}
 	if a.Severity != b.Severity {
 		return a.Severity > b.Severity
@@ -186,7 +204,7 @@ func Write(w io.Writer, res *model.Result) error {
 		f := best[k]
 		// A short unique column's line is written commented out too: no rule
 		// keeps its values apart, so prodmask Pro chooses one.
-		r := &rule{mask: f.Mask, low: f.Confidence == model.ConfidenceLow || f.ProChooses}
+		r := &rule{mask: f.Mask, low: weak(f) || f.ProChooses}
 		r.comment = f.Category.Label() + ", " + f.Confidence.String() + " confidence"
 		if f.KeyName {
 			r.comment = f.Category.Label() + " in the key name, " + f.Confidence.String() + " confidence"
@@ -202,6 +220,9 @@ func Write(w io.Writer, res *model.Result) error {
 		}
 		if f.ProChooses {
 			r.comment += "; " + leaveToPro
+		}
+		if deepSecret(f) {
+			r.comment += "; " + cutPath
 		}
 		t := get(f.Table)
 		var fd *field

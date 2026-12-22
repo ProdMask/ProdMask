@@ -148,7 +148,8 @@ const keysPath = "{}"
 // that paths keep: it stands for what lies deeper too.
 func CutHere(shown string) bool {
 	n := strings.Count(shown, "[]") + strings.Count(shown, keysPath)
-	if keys := strings.NewReplacer("[]", "", keysPath, "").Replace(shown); keys != "" {
+	// The dot in [].a stands between no two keys.
+	if keys := strings.TrimPrefix(strings.NewReplacer("[]", "", keysPath, "").Replace(shown), "."); keys != "" {
 		n += strings.Count(keys, ".") + 1
 	}
 	return n >= maxPathParts

@@ -129,7 +129,7 @@ tables:
           - { where: "comment_approved = 'spam'", mask: empty }
 ```
 
-Weak matches are written commented out, and so are suggestions such as emptying a table that looks like a cache.
+Weak matches are written commented out, and so are suggestions such as emptying a table that looks like a cache. So is the rule for a secret found by its format alone at a path of eight parts: the scan's paths end there, so `null` would empty everything below it, such as a page builder's text.
 
 Pro adds two keys under a table:
 

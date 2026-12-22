@@ -118,8 +118,34 @@ func quoteJSON(s string) string {
 	return `"` + r.Replace(s) + `"`
 }
 
-// TestCutHere: a path of eight parts stands for what lies deeper too.
+// TestCutHere: a path of eight parts stands for what lies deeper too, and Walk
+// gives no path of more.
 func TestCutHere(t *testing.T) {
+	nest := func(open, end string, n int) string {
+		return strings.Repeat(open, n) + `"x"` + strings.Repeat(end, n)
+	}
+	for _, c := range []struct {
+		value, path string
+		cut         bool
+	}{
+		{nest(`{"a":`, "}", 7), "a.a.a.a.a.a.a", false},
+		{nest(`{"a":`, "}", 8), "a.a.a.a.a.a.a.a", true},
+		{nest(`{"a":`, "}", 12), "a.a.a.a.a.a.a.a", true},
+		{nest("[", "]", 7), "[][][][][][][]", false},
+		{nest("[", "]", 8), "[][][][][][][][]", true},
+		{"[" + nest(`{"a":`, "}", 6) + "]", "[].a.a.a.a.a.a", false},
+		{"[" + nest(`{"a":`, "}", 7) + "]", "[].a.a.a.a.a.a.a", true},
+		{"[" + nest(`{"e":[`, "]}", 3) + "]", "[].e[].e[].e[]", false},
+		{nest(`[{"e":`, "}]", 5), "[].e[].e[].e[].e", true},
+	} {
+		var path string
+		if !Walk(c.value, func(p []string, _ string) { path = JoinPath(p) }) || path != c.path {
+			t.Errorf("Walk(%s) gives %q, want %q", c.value, path, c.path)
+		}
+		if got := CutHere(path); got != c.cut {
+			t.Errorf("CutHere(%q) = %v", path, got)
+		}
+	}
 	for path, want := range map[string]bool{
 		"a": false, "a.b.c.d.e.f.g": false, "a.b.c.d.e.f.g.h": true, "a[].b[].c[].d": false, "a[].b[].c[].d[]": true, "[][][][][][][][]": true,
 		"a.b.c.d.e.f.g{}": true, "a{}": false, "[].b.c.d.e.f.g.h": true, "": false,

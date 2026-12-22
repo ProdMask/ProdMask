@@ -24,6 +24,8 @@ The starter config now writes `null`, not `keep`, for a card's security code, su
 
 National IDs in `INT` and `BIGINT` columns, such as `ssn` or `cpf`, and phone numbers in `INT` columns, such as `phone` or `msisdn`, are now found: high findings where the values fit, low-confidence ones where they don't. So a `--fail-on` gate that passed may fail, and a hash file for `prodmask leak-check` has to be made again to cover them.
 
+The starter config now comments out the rule for a secret found by its format alone eight levels deep in a stored value, such as a webhook address in a page builder's nested sections. The scan's paths end there, so its `null` emptied everything below, the page's text too. If your `prodmask.yml` has such a line, delete it. The report still lists the finding.
+
 ## v0.18.2
 
 `prodmask scan` warns about a table whose columns the server doesn't list, such as one the login can't read, and `leak-check hash` leaves that table out as not read. So a `compare --fail-on` gate that passed may fail.

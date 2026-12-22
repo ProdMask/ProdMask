@@ -161,6 +161,55 @@ func TestWriteProChooses(t *testing.T) {
 	}
 }
 
+// TestWriteDeepSecrets: one webhook in one widget is a finding on the path the
+// scan cut, whose rule would empty that level of every page, so its line is
+// commented out. Any other reason for a rule there keeps its live line.
+func TestWriteDeepSecrets(t *testing.T) {
+	const leave = "; the scan's paths end at this depth, so a rule would empty everything below it; " +
+		"prodmask Pro clears the secret itself; leave this line commented\n"
+	const cut, above = "[].elements[].elements[].elements[].elements", "[].elements[].elements[].elements[]"
+	at := func(table, path, source string, cat model.Category, sev model.Severity, mask string) model.Finding {
+		return model.Finding{Table: table, Column: "layout", Path: path, Category: cat, Severity: sev,
+			Confidence: model.ConfidenceHigh, Mask: mask, Source: source}
+	}
+	res := &model.Result{Version: "test", Database: "shop", GeneratedAt: time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC),
+		Findings: []model.Finding{
+			at("pages", cut, "value", model.CatSecret, model.SeverityCritical, "null"),
+			at("pages", above, "value", model.CatSecret, model.SeverityCritical, "null"),
+			at("named", cut, "name+value", model.CatSecret, model.SeverityCritical, "null"),
+			at("mails", cut, "value", model.CatEmail, model.SeverityHigh, "fake_email"),
+			at("mails", cut, "value", model.CatSecret, model.SeverityCritical, "null"),
+			at("alone", cut, "value", model.CatSecret, model.SeverityCritical, "null"),
+			// Where page builders keep their pages.
+			{Table: "wp_postmeta", Column: "meta_value", MetaKey: "_elementor_data", Path: cut, Category: model.CatSecret,
+				Severity: model.SeverityCritical, Confidence: model.ConfidenceHigh, Mask: "null", Source: "value"},
+		}}
+	var b bytes.Buffer
+	if err := Write(&b, res); err != nil {
+		t.Fatal(err)
+	}
+	out := b.String()
+	checkTables(t, out)
+	secret := model.CatSecret.Label() + ", high confidence"
+	for _, want := range []string{
+		"  pages:\n    columns:\n      layout:\n        paths:\n" +
+			"          \"" + above + "\": \"null\"  # " + secret + "\n" +
+			"          # \"" + cut + "\": \"null\"  # " + secret + leave,
+		"  named:\n    columns:\n      layout:\n        paths:\n          \"" + cut + "\": \"null\"  # " + secret + "\n",
+		"\n          \"" + cut + "\": fake_email  # email address, high confidence; also " + model.CatSecret.Label() + "\n",
+		// prodmask Pro reads a paths: with nothing live under it as no rule.
+		"  alone:\n    columns:\n      layout:\n        paths:\n          # \"" + cut + "\": \"null\"  # " + secret + leave,
+		"      _elementor_data:\n        paths:\n          # \"" + cut + "\": \"null\"  # " + secret + leave,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("config is missing %q:\n%s", want, out)
+		}
+	}
+	if n := strings.Count(out, leave); n != 3 {
+		t.Errorf("%d lines tell the reader to leave them, not 3:\n%s", n, out)
+	}
+}
+
 func TestWriteRowMasks(t *testing.T) {
 	orders := model.RowMask{Where: "post_type IN ('shop_order', 'shop_order_refund')", Mask: "null", Note: "order keys"}
 	res := &model.Result{
