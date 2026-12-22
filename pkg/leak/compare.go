@@ -30,6 +30,9 @@ type CompareOptions struct {
 	Starting func(tables int, rowsEstimate int64)
 	// Progress reports the table being read and the rows read so far.
 	Progress func(done, total int, table string, rows int64)
+	// SchemaRetry says how the schema is read again when the server's time
+	// limit stops a read.
+	SchemaRetry introspect.Retry
 }
 
 // target is one column or key on staging, with its kinds.
@@ -68,7 +71,7 @@ func Compare(ctx context.Context, sess *dbconn.Session, f *File, key Key, opts C
 	if err := f.CheckKey(key); err != nil {
 		return nil, err
 	}
-	schema, err := introspect.Load(ctx, sess.DB, sess.Database)
+	schema, err := introspect.LoadWith(ctx, sess.DB, sess.Database, opts.SchemaRetry)
 	if err != nil {
 		return nil, err
 	}

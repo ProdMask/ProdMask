@@ -33,6 +33,9 @@ type Options struct {
 	MaxValueLen    int
 	Version        string
 	Progress       func(done, total int, table string)
+	// SchemaRetry says how the schema is read again when the server's time
+	// limit stops a read.
+	SchemaRetry introspect.Retry
 }
 
 // Defaults for Options.
@@ -42,6 +45,10 @@ const (
 	DefaultKeySampleRows  = 20
 	DefaultMaxValueLen    = 4096
 )
+
+// noColumns is why a table the server lists without its columns wasn't
+// sampled. Every table has columns, so the scan hasn't checked this one.
+const noColumns = "the server lists none of its columns; the login may not be able to read it, or it was being changed"
 
 // Run scans the database behind the session.
 func Run(ctx context.Context, sess *dbconn.Session, opts Options) (*model.Result, error) {
@@ -62,7 +69,7 @@ func Run(ctx context.Context, sess *dbconn.Session, opts Options) (*model.Result
 		Warnings: append([]string(nil), sess.Warnings...),
 	}
 
-	schema, err := introspect.Load(ctx, sess.DB, sess.Database)
+	schema, err := introspect.LoadWith(ctx, sess.DB, sess.Database, opts.SchemaRetry)
 	if err != nil {
 		return nil, err
 	}
@@ -125,15 +132,20 @@ func Run(ctx context.Context, sess *dbconn.Session, opts Options) (*model.Result
 		}
 
 		var r tableReads
-		if opts.Samples {
+		switch {
+		case len(t.Columns) == 0:
+			ts.Error = noColumns
+		case opts.Samples:
 			r = readTable(ctx, sess, sampler, t, meta, pr, opts, b)
 			if r.sampleErr != nil {
 				ts.Error = dbconn.ErrorText(r.sampleErr)
-				res.Warnings = append(res.Warnings, fmt.Sprintf("could not sample %s: %s", t.Name, ts.Error))
 			}
 			if r.s != nil {
 				ids.Collect(t, r.s)
 			}
+		}
+		if ts.Error != "" {
+			res.Warnings = append(res.Warnings, fmt.Sprintf("could not sample %s: %s", t.Name, ts.Error))
 		}
 		judgeTable(res, t, ts, meta, r.s, r.kv, r.rows, r.rowWarns, pr, scanLimits)
 	}

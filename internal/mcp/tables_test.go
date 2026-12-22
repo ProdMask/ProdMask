@@ -152,9 +152,10 @@ func TestTablesHold(t *testing.T) {
 
 // TestQueryTablesChecked: query checks the tables once its statement has
 // run, reads them again and runs the statement again on a change only, and
-// says so for the call's line. A check or a read again that fails leaves the
-// schema as it was, and refuses this call alone. Under --copy nothing is
-// checked.
+// says so for the call's line. Load reads them up to 3 times when the server's
+// time limit stops it, and once more when a table was made meanwhile. A check
+// or a read again that fails leaves the schema as it was, and refuses this
+// call alone. Under --copy nothing is checked.
 func TestQueryTablesChecked(t *testing.T) {
 	const statement = "SELECT body FROM notes"
 	const rowsWords = "1 rows, 0 values replaced, 0 withheld"
@@ -166,30 +167,42 @@ func TestQueryTablesChecked(t *testing.T) {
 		first   func(*tableServer) // run before the call
 		second  func(*tableServer) // run as the statement runs again
 		load    error              // introspect.Load's error
+		late    bool               // the table notes is made just after the call first lists the tables
 		copy    bool
 		words   string // the error's words, or none
 		outcome string
 		runs    int
 		reread  bool
+		lists   int // the times the call lists the tables for the schema
 	}{
 		{name: "nothing changed", first: none, outcome: rowsWords, runs: 1},
-		{name: "a new table", changed: true, first: none, second: none, outcome: rowsWords + ", tables read again", runs: 2, reread: true},
+		{name: "a new table", changed: true, first: none, second: none, outcome: rowsWords + ", tables read again", runs: 2, reread: true, lists: 1},
+		{name: "a table made while they're read again", changed: true, first: none, late: true,
+			outcome: rowsWords + ", tables read again", runs: 2, reread: true, lists: 2},
 		{name: "a table that changes again", changed: true, first: none,
 			second: func(ts *tableServer) { ts.tables["notes"] = []string{"BASE TABLE", "id int", "body text", "extra int"} },
-			words:  string(errTablesChanging), outcome: "refused, tables read again", runs: 2, reread: true},
+			words:  string(errTablesChanging), outcome: "refused, tables read again", runs: 2, reread: true, lists: 1},
 		{name: "the read again fails", changed: true, first: none, load: &mysql.MySQLError{Number: 1030},
-			words: "prodmask couldn't read the database's tables (MySQL error 1030); try again", outcome: "refused", runs: 1},
+			words: "prodmask couldn't read the database's tables (MySQL error 1030); try again", outcome: "refused", runs: 1, lists: 1},
+		{name: "the read again is stopped every time", changed: true, first: none, load: &mysql.MySQLError{Number: 1969},
+			words: "prodmask couldn't read the database's tables (timed out); try again", outcome: "refused", runs: 1, lists: 3},
 		{name: "the list fails", first: fails(tablesQuery), words: string(errTablesUnchecked), outcome: "refused", runs: 1},
 		{name: "a look fails", changed: true, first: fails(lookQuery), words: string(errTablesUnchecked), outcome: "refused", runs: 1},
 		{name: "the second check fails", changed: true, first: none, second: fails(lookQuery),
-			words: string(errTablesUnchecked), outcome: "refused, tables read again", runs: 2, reread: true},
+			words: string(errTablesUnchecked), outcome: "refused, tables read again", runs: 2, reread: true, lists: 1},
 		{name: "--copy", changed: true, first: none, copy: true, outcome: rowsWords, runs: 1},
 	} {
 		runs := 0
 		ts := &tableServer{tables: map[string][]string{"notes": {"BASE TABLE", "id int", "body text"}, "recent_notes": {"VIEW", "body text"}}}
 		var load error
+		late := tc.late
 		answer := func(_ context.Context, q string) (driver.Rows, error) {
 			if rows, ok := loadRows(q); ok {
+				if late && strings.Contains(q, "IFNULL(TABLE_COMMENT, '')") {
+					late = false
+					recent := rows.(*fakeRows)
+					recent.rows = recent.rows[1:]
+				}
 				return rows, load
 			}
 			switch q {
@@ -220,7 +233,7 @@ func TestQueryTablesChecked(t *testing.T) {
 		}
 		tc.first(ts)
 		load = tc.load
-		schema := c.schema
+		schema, before := c.schema, len(ts.sentCopy())
 
 		res, outcome := s.query(context.Background(), c, statement, 0)
 		if outcome != tc.outcome || res.IsError != (tc.words != "") || tc.words != "" && res.Text != tc.words {
@@ -237,6 +250,15 @@ func TestQueryTablesChecked(t *testing.T) {
 		}
 		// The check comes after the statement, and not at all under --copy.
 		sent := ts.sentCopy()
+		lists := 0
+		for _, q := range sent[before:] {
+			if strings.Contains(q, "IFNULL(TABLE_COMMENT, '')") {
+				lists++
+			}
+		}
+		if lists != tc.lists {
+			t.Errorf("%s: the tables were listed %d times for the schema, want %d", tc.name, lists, tc.lists)
+		}
 		list := slices.Index(sent, tablesQuery)
 		if tc.copy != (list < 0) || !tc.copy && list < slices.Index(sent, statement) || tc.copy && slices.Contains(sent, lookQuery) {
 			t.Errorf("%s: the statements sent: %q", tc.name, sent)

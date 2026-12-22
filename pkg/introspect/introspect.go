@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/ProdMask/ProdMask/pkg/dbconn"
 	"github.com/ProdMask/ProdMask/pkg/model"
 )
 
@@ -17,16 +18,94 @@ type Querier interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 }
 
-// Load reads the definitions of every table and view in the database.
+// Load reads the definitions of every table and view in the database. When
+// the server's own time limit stops a read, it reads them again, up to 3
+// times in all.
 func Load(ctx context.Context, q Querier, database string) (*model.Schema, error) {
-	s := &model.Schema{Database: database}
+	return LoadWith(ctx, q, database, Retry{})
+}
+
+// LoadWith is Load with the caller's own Retry. A read that finds that a
+// table was made or renamed meanwhile is done over, once, and Retry counts
+// the two as one.
+func LoadWith(ctx context.Context, q Querier, database string, r Retry) (*model.Schema, error) {
+	return r.read(ctx, func() (*model.Schema, error) {
+		s, changed, err := load(ctx, q, database)
+		if err == nil && changed {
+			// Once more only: on a server that makes tables all the time,
+			// the lists may never agree.
+			s, _, err = load(ctx, q, database)
+		}
+		return s, err
+	})
+}
+
+// Retry says how the schema is read again when the server's own time limit
+// stops a read. On a server that has only just started, each read gets
+// further, since the tables a stopped one opened stay in memory.
+type Retry struct {
+	// Reads is the most reads in all. 0 means 3.
+	Reads int
+	// Again is called before each read after the first, with its number. It
+	// may be nil.
+	Again func(read int)
+}
+
+// read calls attempt until the server's time limit doesn't stop it, or has
+// stopped it r.Reads times.
+func (r Retry) read(ctx context.Context, attempt func() (*model.Schema, error)) (*model.Schema, error) {
+	most := r.Reads
+	if most == 0 {
+		most = 3
+	}
+	for n := 1; ; n++ {
+		s, err := attempt()
+		if err == nil || !dbconn.IsServerTimeLimit(err) || ctx.Err() != nil {
+			return s, err
+		}
+		if n >= most {
+			return nil, &TimeLimitError{Reads: n, Err: err}
+		}
+		if r.Again != nil {
+			r.Again(n + 1)
+		}
+	}
+}
+
+// TimeLimitError is Load's error when the server's own time limit stopped
+// every read. Its text leaves out the server's message.
+type TimeLimitError struct {
+	Reads int
+	Err   error // the last read's
+}
+
+func (e *TimeLimitError) Error() string {
+	return fmt.Sprintf("list the tables and columns: the server's time limit stopped every read (%d)", e.Reads)
+}
+
+func (e *TimeLimitError) Unwrap() error { return e.Err }
+
+// load reads the schema once. changed reports that the columns, indexes or
+// foreign keys name a table that the list of tables doesn't, so it was made
+// or renamed meanwhile.
+func load(ctx context.Context, q Querier, database string) (s *model.Schema, changed bool, err error) {
+	s = &model.Schema{Database: database}
 	byName := map[string]*model.Table{}
+	// listed finds the table that a later list names. It returns nil if the
+	// list of tables doesn't have it.
+	listed := func(name string) *model.Table {
+		t := byName[name]
+		if t == nil {
+			changed = true
+		}
+		return t
+	}
 
 	rows, err := q.QueryContext(ctx, `SELECT TABLE_NAME, TABLE_TYPE, IFNULL(ENGINE, ''),
 		IFNULL(TABLE_ROWS, 0), IFNULL(DATA_LENGTH, 0), IFNULL(TABLE_COMMENT, '')
 		FROM information_schema.TABLES WHERE TABLE_SCHEMA = ?`, database)
 	if err != nil {
-		return nil, fmt.Errorf("list tables: %w", err)
+		return nil, false, fmt.Errorf("list tables: %w", err)
 	}
 	err = each(rows, func() error {
 		t := &model.Table{}
@@ -39,7 +118,7 @@ func Load(ctx context.Context, q Querier, database string) (*model.Schema, error
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("list tables: %w", err)
+		return nil, false, fmt.Errorf("list tables: %w", err)
 	}
 
 	rows, err = q.QueryContext(ctx, `SELECT TABLE_NAME, COLUMN_NAME, ORDINAL_POSITION, DATA_TYPE, COLUMN_TYPE,
@@ -47,7 +126,7 @@ func Load(ctx context.Context, q Querier, database string) (*model.Schema, error
 		IFNULL(CHARACTER_SET_NAME, ''), IFNULL(COLLATION_NAME, ''), COLUMN_KEY, EXTRA, IFNULL(COLUMN_COMMENT, '')
 		FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ?`, database)
 	if err != nil {
-		return nil, fmt.Errorf("list columns: %w", err)
+		return nil, false, fmt.Errorf("list columns: %w", err)
 	}
 	err = each(rows, func() error {
 		var (
@@ -65,20 +144,20 @@ func Load(ctx context.Context, q Querier, database string) (*model.Schema, error
 		c.OctetLength = octetLen.Int64
 		c.Charset = strings.ToLower(c.Charset)
 		c.Collation = strings.ToLower(c.Collation)
-		if t := byName[table]; t != nil {
+		if t := listed(table); t != nil {
 			t.Columns = append(t.Columns, &c)
 		}
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("list columns: %w", err)
+		return nil, false, fmt.Errorf("list columns: %w", err)
 	}
 
 	rows, err = q.QueryContext(ctx, `SELECT TABLE_NAME, INDEX_NAME, NON_UNIQUE, SEQ_IN_INDEX, COLUMN_NAME, SUB_PART, INDEX_TYPE
 		FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = ?
 		ORDER BY TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX`, database)
 	if err != nil {
-		return nil, fmt.Errorf("list indexes: %w", err)
+		return nil, false, fmt.Errorf("list indexes: %w", err)
 	}
 	err = each(rows, func() error {
 		var (
@@ -92,7 +171,7 @@ func Load(ctx context.Context, q Querier, database string) (*model.Schema, error
 		if err := rows.Scan(&table, &index, &nonUnique, &seq, &column, &subPart, &indexType); err != nil {
 			return err
 		}
-		t := byName[table]
+		t := listed(table)
 		if t == nil {
 			return nil
 		}
@@ -108,7 +187,7 @@ func Load(ctx context.Context, q Querier, database string) (*model.Schema, error
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("list indexes: %w", err)
+		return nil, false, fmt.Errorf("list indexes: %w", err)
 	}
 
 	rows, err = q.QueryContext(ctx, `SELECT TABLE_NAME, CONSTRAINT_NAME, COLUMN_NAME,
@@ -117,14 +196,14 @@ func Load(ctx context.Context, q Querier, database string) (*model.Schema, error
 		WHERE TABLE_SCHEMA = ? AND REFERENCED_TABLE_NAME IS NOT NULL
 		ORDER BY TABLE_NAME, CONSTRAINT_NAME, ORDINAL_POSITION`, database)
 	if err != nil {
-		return nil, fmt.Errorf("list foreign keys: %w", err)
+		return nil, false, fmt.Errorf("list foreign keys: %w", err)
 	}
 	err = each(rows, func() error {
 		var table, name, column, refSchema, refTable, refColumn string
 		if err := rows.Scan(&table, &name, &column, &refSchema, &refTable, &refColumn); err != nil {
 			return err
 		}
-		t := byName[table]
+		t := listed(table)
 		if t == nil {
 			return nil
 		}
@@ -137,14 +216,14 @@ func Load(ctx context.Context, q Querier, database string) (*model.Schema, error
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("list foreign keys: %w", err)
+		return nil, false, fmt.Errorf("list foreign keys: %w", err)
 	}
 
 	sort.Slice(s.Tables, func(i, j int) bool { return s.Tables[i].Name < s.Tables[j].Name })
 	for _, t := range s.Tables {
 		sort.Slice(t.Columns, func(i, j int) bool { return t.Columns[i].Position < t.Columns[j].Position })
 	}
-	return s, nil
+	return s, changed, nil
 }
 
 func each(rows *sql.Rows, fn func() error) error {

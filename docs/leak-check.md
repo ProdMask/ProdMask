@@ -44,7 +44,7 @@ Run both steps from one machine if it can reach both databases, so the file neve
 | `--key-file` | `$PRODMASK_LEAK_KEY` | the file holding the key |
 | `--allow-email` | | keep staff addresses out: a domain with its subdomains, or an exact address. Can be given many times |
 | `--preset` | `auto` | as in `scan` |
-| `--timeout` | `10s` | server-side limit for each statement. Not allowed with `--dump` |
+| `--timeout` | `10s` | server-side limit for each statement. When it stops the list of tables and columns, as on a server that has only just started, prodmask reads it again, up to 6 times in all. Not allowed with `--dump` |
 | `--force` | | overwrite `--out` |
 
 ### `compare`
@@ -62,7 +62,7 @@ Run both steps from one machine if it can reach both databases, so the file neve
 | `--format` | `text` | `text` or `json` |
 | `--out` | stdout | write the report to a file |
 | `--max-time` | `1h` | the limit on the whole read, 0 for none |
-| `--timeout` | `60s` | server-side limit for each statement. Not allowed with `--dump` |
+| `--timeout` | `60s` | server-side limit for each statement. When it stops the list of tables and columns, as on a server that has only just started, prodmask reads it again, up to 6 times in all. Not allowed with `--dump` |
 | `--force` | | overwrite `--out` |
 | `--no-color` | | plain text report without colours (also: `$NO_COLOR`) |
 

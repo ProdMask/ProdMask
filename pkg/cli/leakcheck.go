@@ -273,7 +273,7 @@ Exit status: 0 done, 1 error or nothing to hash, 2 bad usage.
 	}
 	defer sess.Close()
 
-	opts := leak.HashOptions{Allow: allowed, Preset: *presetName, Version: env.App.Version}
+	opts := leak.HashOptions{Allow: allowed, Preset: *presetName, Version: env.App.Version, SchemaRetry: schemaRetry(stderr, *timeout)}
 	interactive := isTerminal(os.Stderr)
 	if interactive {
 		opts.ScanProgress = func(done, total int, table string) {
@@ -291,7 +291,7 @@ Exit status: 0 done, 1 error or nothing to hash, 2 bad usage.
 		fmt.Fprintf(stderr, "prodmask: warning: %s\n", report.Clean(wn))
 	}
 	if err != nil {
-		fmt.Fprintf(stderr, "prodmask: %v\n", err)
+		fmt.Fprintf(stderr, "prodmask: %v\n", schemaError(err, *timeout))
 		return ExitError
 	}
 	if err := writeFile(*out, f.Write); err != nil {
@@ -433,6 +433,7 @@ turned up.
 	defer sess.Close()
 
 	opts := leak.CompareOptions{Allow: allowed, FailExcept: except, MaxTime: *maxTime, Version: env.App.Version,
+		SchemaRetry: schemaRetry(stderr, *timeout),
 		Starting: func(tables int, rows int64) {
 			fmt.Fprintf(stderr, "Reading whole columns on %s: about %s rows in %d tables.\n",
 				report.Clean(sess.Database), report.Count(rows), tables)
@@ -449,7 +450,7 @@ turned up.
 		if interactive {
 			fmt.Fprintln(stderr)
 		}
-		fmt.Fprintf(stderr, "prodmask: %v\n", err)
+		fmt.Fprintf(stderr, "prodmask: %v\n", schemaError(err, *timeout))
 		return ExitError
 	}
 	res.Edition = env.App.Edition

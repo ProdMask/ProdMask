@@ -44,13 +44,21 @@ func ErrorText(err error) string {
 // IsTimeout reports whether a statement was stopped by the client or server
 // time limit.
 func IsTimeout(err error) bool {
-	if errors.Is(err, context.DeadlineExceeded) {
+	if errors.Is(err, context.DeadlineExceeded) || IsServerTimeLimit(err) {
 		return true
 	}
 	var my *mysql.MySQLError
+	return errors.As(err, &my) && my.Number == errQueryInterrupted
+}
+
+// IsServerTimeLimit reports whether the server's own time limit stopped a
+// statement: MariaDB's max_statement_time or MySQL's max_execution_time. A
+// statement someone killed (1317) isn't one.
+func IsServerTimeLimit(err error) bool {
+	var my *mysql.MySQLError
 	if errors.As(err, &my) {
 		switch my.Number {
-		case errQueryInterrupted, errMariaDBStatement, errMySQLExecution, errMySQLExecutionOld:
+		case errMariaDBStatement, errMySQLExecution, errMySQLExecutionOld:
 			return true
 		}
 	}

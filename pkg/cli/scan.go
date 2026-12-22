@@ -200,7 +200,7 @@ report and fails --fail-on with status 1, after the report. --dsn, --project,
 
 	opts := scan.Options{
 		SampleRows: *sampleRows, MetaSampleRows: *metaRows, Samples: !*noSamples,
-		Preset: *presetName, Version: env.App.Version,
+		Preset: *presetName, Version: env.App.Version, SchemaRetry: schemaRetry(stderr, *timeout),
 	}
 	if interactive {
 		opts.Progress = func(done, total int, table string) {
@@ -212,7 +212,7 @@ report and fails --fail-on with status 1, after the report. --dsn, --project,
 		if interactive {
 			fmt.Fprintln(stderr)
 		}
-		fmt.Fprintf(stderr, "prodmask: %s\n", showErr(err))
+		fmt.Fprintf(stderr, "prodmask: %s\n", showErr(schemaError(err, *timeout)))
 		return ExitError
 	}
 	// The reports name the build's edition; the starter config keeps the

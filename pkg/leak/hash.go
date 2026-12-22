@@ -48,6 +48,9 @@ type HashOptions struct {
 	// Pick picks a number below n, where a sample needs a random spot; nil
 	// picks at random. Only tests set it.
 	Pick func(n uint64) uint64
+	// SchemaRetry says how the schema is read again when the server's time
+	// limit stops a read.
+	SchemaRetry introspect.Retry
 }
 
 // source is one flagged column or key on production.
@@ -99,12 +102,12 @@ func Hash(ctx context.Context, sess *dbconn.Session, key Key, opts HashOptions) 
 	}
 	res, err := scan.Run(ctx, sess, scan.Options{
 		SampleRows: scan.DefaultSampleRows, MetaSampleRows: scan.DefaultMetaSampleRows, Samples: true,
-		Preset: opts.Preset, Version: opts.Version, Progress: opts.ScanProgress,
+		Preset: opts.Preset, Version: opts.Version, Progress: opts.ScanProgress, SchemaRetry: opts.SchemaRetry,
 	})
 	if err != nil {
 		return nil, nil, err
 	}
-	schema, err := introspect.Load(ctx, sess.DB, sess.Database)
+	schema, err := introspect.LoadWith(ctx, sess.DB, sess.Database, opts.SchemaRetry)
 	if err != nil {
 		return nil, nil, err
 	}
