@@ -502,8 +502,26 @@ type Result struct {
 	SideEffects   []SideEffect   `json:"side_effects"`
 	Relationships []Relationship `json:"relationships"`
 	Warnings      []string       `json:"warnings"`
+	// Unfinished lists what the scan couldn't read, for a gate to judge by what
+	// it could hide. It holds no names: Warnings has them.
+	Unfinished []Unfinished `json:"unfinished,omitempty"`
 	// Dump is set when the scan read a dump file, not a database.
 	Dump *DumpInfo `json:"dump,omitempty"`
+}
+
+// The kinds of read a scan can leave unfinished.
+const (
+	UnfinishedTable = "table"
+	UnfinishedRead  = "platform read"
+)
+
+// Unfinished is one table or platform read that a scan couldn't finish.
+type Unfinished struct {
+	What string `json:"what"` // UnfinishedTable or UnfinishedRead
+	// CouldHide is the highest severity of what the read could have found. A
+	// table can hold anything, so it is critical for one.
+	CouldHide Severity `json:"could_hide"`
+	Why       string   `json:"why"` // from a closed list, such as "timed out"
 }
 
 // DumpInfo describes the dump file a scan read. It holds counts, kinds and

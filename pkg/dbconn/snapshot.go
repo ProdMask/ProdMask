@@ -151,11 +151,12 @@ func (s *Snapshot) start(ctx context.Context, cfg *mysql.Config, opts SnapshotOp
 	if limited {
 		stmts = append(stmts, "SET SESSION sql_select_limit = "+noRowLimit)
 	}
-	switch {
-	case flavor == "mariadb" && hasVariable(ctx, s.conn, "max_statement_time"):
-		stmts = append(stmts, "SET SESSION max_statement_time = 0")
-	case flavor == "mysql" && hasVariable(ctx, s.conn, "max_execution_time"):
-		stmts = append(stmts, "SET SESSION max_execution_time = 0")
+	limit, err := timeLimitVariable(ctx, s.conn, flavor)
+	if err != nil {
+		return err
+	}
+	if limit != "" {
+		stmts = append(stmts, "SET SESSION "+limit+" = 0")
 	}
 	stmts = append(stmts,
 		"SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ",

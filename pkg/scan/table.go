@@ -11,13 +11,15 @@ import (
 )
 
 // tableReads is what a scan reads of one data table: its sample, its
-// key/value reads, the rows its row subjects read and the warnings they
-// left, and the sample's error, which the caller words.
+// key/value reads, the rows its row subjects read, with the warnings they
+// left and the reads that failed, and the sample's error, which the caller
+// words.
 type tableReads struct {
 	s         *sample.Sample
 	kv        *kvRead
 	rows      []rowRead
 	rowWarns  []string
+	rowFailed []model.Unfinished
 	sampleErr error
 }
 
@@ -34,7 +36,7 @@ func readTable(ctx context.Context, sess *dbconn.Session, sampler *sample.Sample
 	if r.kv != nil && r.kv.mode == modeSample && !r.kv.demoted {
 		r.kv.sampleKV(ctx, sampler, sess, t, meta, r.s, opts, b)
 	}
-	r.rows, r.rowWarns = readRowSubjects(ctx, sampler, t, pr)
+	r.rows, r.rowWarns, r.rowFailed = readRowSubjects(ctx, sampler, t, pr)
 	return r
 }
 

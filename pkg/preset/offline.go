@@ -67,21 +67,21 @@ func (e *env) online(f func()) {
 }
 
 // countOnline runs a count that only a platform detail uses; without a
-// server it gives errOffline and the detail is left out.
-func (e *env) countOnline(query string, args ...any) (int64, error) {
+// server it gives errOffline and the detail is left out. hides is as in count.
+func (e *env) countOnline(hides model.Severity, query string, args ...any) (int64, error) {
 	if e.off != nil {
 		return 0, errOffline
 	}
-	return e.count(query, args...)
+	return e.count(hides, query, args...)
 }
 
 // eavRows runs eavLabels' query, or without a server does its join in Go
-// over the dump's rows.
-func (e *env) eavRows(attrs, types, query string) ([][]string, error) {
+// over the dump's rows. hides is as in rows.
+func (e *env) eavRows(hides model.Severity, attrs, types, query string) ([][]string, error) {
 	if e.off != nil {
 		return e.offlineEAV(attrs, types), nil
 	}
-	return e.rows(query)
+	return e.rows(hides, query)
 }
 
 // offlineEAV is eavLabels' join, done in Go over the dump's rows: the

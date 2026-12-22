@@ -234,10 +234,11 @@ write_summary() {
 }
 
 do_scan() {
-	local fail_on="${PM_FAIL_ON:-high}" preset="${PM_PRESET:-auto}" summary="${PM_SUMMARY:-auto}"
+	local fail_on="${PM_FAIL_ON:-high}" preset="${PM_PRESET:-auto}" limit="${PM_TIMEOUT:-}" summary="${PM_SUMMARY:-auto}"
 	local report code written=false
 	[[ $fail_on =~ ^[a-z]+$ ]] || die "fail-on is none, low, medium, high or critical"
 	[[ $preset =~ ^[a-z0-9]+$ ]] || die "preset is a name such as auto or wordpress"
+	[[ -z $limit || $limit =~ ^([0-9]+[hms])+$ ]] || die "timeout is a time such as 30s or 2m"
 	case "$summary" in
 	auto | true | false) ;;
 	*) die "summary is auto, true or false" ;;
@@ -251,7 +252,7 @@ do_scan() {
 	# The DSN and password reach prodmask as PRODMASK_DSN and
 	# PRODMASK_PASSWORD. The report goes to its file, never to the log.
 	code=0
-	"$PM_BIN" scan --format markdown --out "$report" --force --fail-on "$fail_on" --preset "$preset" >/dev/null || code=$?
+	"$PM_BIN" scan --format markdown --out "$report" --force --fail-on "$fail_on" --preset "$preset" ${limit:+--timeout "$limit"} >/dev/null || code=$?
 	output exit-code "$code"
 	output report "$(native_path "$report")"
 	if [ -f "$report" ] && want_summary "$summary" "${PM_PRIVATE:-false}"; then

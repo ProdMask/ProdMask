@@ -6,6 +6,12 @@ These are the changes that can change a build's result: findings that appear, go
 
 On a server that sets `sql_select_limit` for every connection, `prodmask scan` and `prodmask leak-check` now lift it in their own session. Until now their reads without a `LIMIT` of their own ended early there, with no error. Findings can appear, and a `--fail-on` gate that passed may fail. If production is such a server, make the hash file for `leak-check` again: one made by an earlier version can miss tables and values.
 
+On WooCommerce, scheduled subscription renewals are found even when they aren't among the ten most common waiting actions. Their finding is critical, so a `--fail-on` gate that passed may fail.
+
+A live payment gateway on WooCommerce, or a live payment method on Magento, is found even where hundreds of other settings match the same read, such as one for every shipping method of every zone. On Magento, a method that is live at the default scope or at one website is found when another scope has it in sandbox. One that is off where it is live, and on only in sandbox, is no longer reported: the scan mixed the two scopes. Plugin settings that send email to staff are looked for among 500 names, not 50. So a `--fail-on` gate that passed may fail, and on Magento one that failed may pass.
+
+**A `scan --fail-on` gate that passed may now fail with status 1**, when the scan couldn't look: no table was listed, a read of a table failed, or a platform read failed that could hide a finding at or above `--fail-on`. A longer `--timeout` cures reads that time out. With `--dump`, a file that holds no tables of the database, or only views, fails too.
+
 ## v0.18.2
 
 `prodmask scan` warns about a table whose columns the server doesn't list, such as one the login can't read, and `leak-check hash` leaves that table out as not read. So a `compare --fail-on` gate that passed may fail.

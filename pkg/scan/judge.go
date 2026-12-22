@@ -121,11 +121,13 @@ const rowSubjectRows = 50
 // readRowSubjects reads the columns whose data depends on the row, such as
 // the titles of WordPress privacy requests. Each runs only when an index
 // leads with the column its condition filters on, so no subject needs a
-// full scan. It returns what was read and the warnings for what wasn't.
-func readRowSubjects(ctx context.Context, sm *sample.Sampler, t *model.Table, pr *preset.Result) ([]rowRead, []string) {
+// full scan. It returns what was read, the warnings for what wasn't, and the
+// reads that failed, each with the severity of what its rows hold.
+func readRowSubjects(ctx context.Context, sm *sample.Sampler, t *model.Table, pr *preset.Result) ([]rowRead, []string, []model.Unfinished) {
 	var (
-		out   []rowRead
-		warns []string
+		out    []rowRead
+		warns  []string
+		failed []model.Unfinished
 	)
 	for _, rs := range pr.RowSubjects {
 		if rs.Table != t.Name {
@@ -142,6 +144,8 @@ func readRowSubjects(ctx context.Context, sm *sample.Sampler, t *model.Table, pr
 		vals, err := sm.Where(ctx, t, c, rs.Where, rowSubjectRows)
 		if err != nil {
 			warns = append(warns, fmt.Sprintf("could not read the rows where %s in %s (%s)", rs.Where, t.Name, dbconn.ErrorText(err)))
+			failed = append(failed, model.Unfinished{What: model.UnfinishedRead,
+				CouldHide: rs.Hint.Category.Info().Severity, Why: dbconn.ErrorText(err)})
 			continue
 		}
 		if len(vals) == 0 {
@@ -149,7 +153,7 @@ func readRowSubjects(ctx context.Context, sm *sample.Sampler, t *model.Table, pr
 		}
 		out = append(out, rowRead{Subject: rs, Column: c, Values: vals})
 	}
-	return out, warns
+	return out, warns, failed
 }
 
 // judgeRowSubjects judges what the row subjects read.

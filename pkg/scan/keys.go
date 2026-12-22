@@ -320,6 +320,7 @@ type kvRead struct {
 	rows      int // rows read besides the window
 	warnings  []string
 	failed    []string // the warnings about statements that failed or timed out
+	stopped   string   // why the first of them did
 	// The key-shape guard's verdict on a table found without a preset:
 	// keyed by data, so judged as a plain table; and how many of its keys
 	// look like people's names.
@@ -400,10 +401,14 @@ func newKVRead() *kvRead {
 
 func (kv *kvRead) warn(s string) { kv.warnings = append(kv.warnings, s) }
 
-// fail warns about a statement that failed or timed out.
-func (kv *kvRead) fail(s string) {
+// fail warns about a statement that failed or timed out. What the scan reads
+// in its place can miss keys that it would have read.
+func (kv *kvRead) fail(s string, err error) {
 	kv.warn(s)
 	kv.failed = append(kv.failed, s)
+	if kv.stopped == "" {
+		kv.stopped = dbconn.ErrorText(err)
+	}
 }
 
 func (kv *kvRead) addKey(k string) {
@@ -493,7 +498,7 @@ func readKV(ctx context.Context, sess *dbconn.Session, sm *sample.Sampler, t *mo
 		// far stay; the keys are listed for the rest.
 		kv.big = true
 		if err != nil {
-			kv.fail(fmt.Sprintf("could not read %s whole (%s)", t.Name, dbconn.ErrorText(err)))
+			kv.fail(fmt.Sprintf("could not read %s whole (%s)", t.Name, dbconn.ErrorText(err)), err)
 			if dbconn.IsTimeout(err) {
 				kv.why = "reading it whole timed out"
 			}
@@ -509,7 +514,7 @@ func readKV(ctx context.Context, sess *dbconn.Session, sm *sample.Sampler, t *mo
 		}
 		keys, more, err := sm.Keys(ctx, t, keyCol, maxListedKeys)
 		if err != nil {
-			kv.fail(fmt.Sprintf("could not list the keys of %s (%s); sampled its rows instead", t.Name, dbconn.ErrorText(err)))
+			kv.fail(fmt.Sprintf("could not list the keys of %s (%s); sampled its rows instead", t.Name, dbconn.ErrorText(err)), err)
 			kv.mode = modeSample
 			kv.why = "listing them failed"
 			return kv
@@ -616,7 +621,7 @@ func (kv *kvRead) settle(t *model.Table, keys []string, got sample.Batch, err er
 		ran++
 	}
 	if err != nil {
-		kv.fail(fmt.Sprintf("stopped reading the keys of %s (%s); the rest are judged by name", t.Name, dbconn.ErrorText(err)))
+		kv.fail(fmt.Sprintf("stopped reading the keys of %s (%s); the rest are judged by name", t.Name, dbconn.ErrorText(err)), err)
 		return ran
 	}
 	for _, s := range kv.subjects {
@@ -655,7 +660,7 @@ func (kv *kvRead) probe(ctx context.Context, sm *sample.Sampler, t *model.Table,
 	}
 	kv.spend(got.Bytes, b)
 	if err != nil {
-		kv.fail(fmt.Sprintf("stopped probing the keys of %s (%s)", t.Name, dbconn.ErrorText(err)))
+		kv.fail(fmt.Sprintf("stopped probing the keys of %s (%s)", t.Name, dbconn.ErrorText(err)), err)
 	}
 	before := maps.Clone(kv.read) // without primary keys, rows of these keys can't be told apart
 	for i, l := range lookups {

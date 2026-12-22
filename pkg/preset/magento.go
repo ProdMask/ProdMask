@@ -37,7 +37,7 @@ func (e *env) magento() bool {
 	}
 	pl := model.Platform{Name: mg, Label: "Magento 2", Prefix: p}
 	if e.off == nil && e.has(p+"store", "store_id") {
-		if n, err := e.count("SELECT COUNT(*) FROM " + sample.QuoteIdent(p+"store") + " WHERE store_id > 0"); err == nil {
+		if n, err := e.count(model.SeverityNone, "SELECT COUNT(*) FROM "+sample.QuoteIdent(p+"store")+" WHERE store_id > 0"); err == nil {
 			pl.Details = append(pl.Details, fmt.Sprintf("%d store views", n))
 		}
 	}
@@ -123,7 +123,7 @@ func (e *env) eavLabels(p string) func(string) string {
 	labels := map[string]string{}
 	attrs, types := p+"eav_attribute", p+"eav_entity_type"
 	if e.has(attrs, "attribute_id", "attribute_code", "entity_type_id") && e.has(types, "entity_type_id", "entity_type_code") {
-		rows, err := e.eavRows(attrs, types, "SELECT a.attribute_id, a.attribute_code FROM "+sample.QuoteIdent(attrs)+" a JOIN "+
+		rows, err := e.eavRows(model.SeverityCritical, attrs, types, "SELECT a.attribute_id, a.attribute_code FROM "+sample.QuoteIdent(attrs)+" a JOIN "+
 			sample.QuoteIdent(types)+" t ON t.entity_type_id = a.entity_type_id "+
 			"WHERE t.entity_type_code IN ('customer', 'customer_address')")
 		if err != nil {
@@ -143,7 +143,7 @@ func (e *env) eavLabels(p string) func(string) string {
 
 func (e *env) magentoPayments(p string) {
 	cfg := p + "core_config_data"
-	rows, err := e.rows("SELECT path, value, scope, scope_id FROM " + sample.QuoteIdent(cfg) + " WHERE path LIKE 'payment/%' AND (path LIKE '%/active' OR " + holdsLiveWord("path") + ") LIMIT 5000")
+	rows, err := e.rows(model.SeverityHigh, "SELECT path, value, scope, scope_id FROM "+sample.QuoteIdent(cfg)+" WHERE path LIKE 'payment/%' AND (path LIKE '%/active' OR "+holdsLiveWord("path")+") LIMIT 5000")
 	if err != nil {
 		e.warn(fmt.Sprintf("could not read Magento payment settings: %s", dbconn.ErrorText(err)))
 		return
@@ -160,7 +160,7 @@ func (e *env) magentoPayments(p string) {
 
 func (e *env) magentoEmail(p string) {
 	cfg := p + "core_config_data"
-	opts, err := e.rows("SELECT value FROM "+sample.QuoteIdent(cfg)+" WHERE path = ? AND scope = 'default'", "system/smtp/disable")
+	opts, err := e.rows(model.SeverityMedium, "SELECT value FROM "+sample.QuoteIdent(cfg)+" WHERE path = ? AND scope = 'default'", "system/smtp/disable")
 	if err == nil && (len(opts) == 0 || !yes(opts[0][0])) {
 		lead := "Email sending is on (system/smtp/disable is not set)"
 		e.sideEffect(model.SideEffect{
@@ -168,10 +168,12 @@ func (e *env) magentoEmail(p string) {
 			Severity: model.SeverityMedium, Lead: lead, Summary: lead,
 			Fix: "Set system/smtp/disable to 1 in the copy, or route mail to a catcher such as Mailpit",
 		})
+	} else if err != nil {
+		e.warn(fmt.Sprintf("could not read Magento's email setting: %s", dbconn.ErrorText(err)))
 	}
 	orders := p + "sales_order"
 	if e.has(orders, "send_email", "email_sent") {
-		n, err := e.count("SELECT COUNT(*) FROM " + sample.QuoteIdent(orders) + " WHERE send_email = 1 AND email_sent IS NULL")
+		n, err := e.count(model.SeverityHigh, "SELECT COUNT(*) FROM "+sample.QuoteIdent(orders)+" WHERE send_email = 1 AND email_sent IS NULL")
 		if err != nil {
 			e.warn(fmt.Sprintf("could not count queued order emails: %s", dbconn.ErrorText(err)))
 		} else if n > 0 {
@@ -192,11 +194,14 @@ func (e *env) magentoCron(p string) {
 		return
 	}
 	q := sample.QuoteIdent(t)
-	total, err := e.count("SELECT COUNT(*) FROM " + q + " WHERE status = 'pending'")
+	total, err := e.count(model.SeverityMedium, "SELECT COUNT(*) FROM "+q+" WHERE status = 'pending'")
+	if err != nil {
+		e.warn(fmt.Sprintf("could not count pending cron jobs: %s", dbconn.ErrorText(err)))
+	}
 	if err != nil || total == 0 {
 		return
 	}
-	rows, _ := e.rows("SELECT job_code, COUNT(*) FROM " + q + " WHERE status = 'pending' GROUP BY job_code ORDER BY COUNT(*) DESC LIMIT 5")
+	rows, _ := e.rows(model.SeverityNone, "SELECT job_code, COUNT(*) FROM "+q+" WHERE status = 'pending' GROUP BY job_code ORDER BY COUNT(*) DESC LIMIT 5")
 	lead := fmt.Sprintf("%d pending cron jobs would run on staging", total)
 	rest := fmt.Sprintf(" (most common: %s)", topCounts(rows, 3))
 	e.sideEffect(model.SideEffect{

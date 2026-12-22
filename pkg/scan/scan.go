@@ -86,6 +86,7 @@ func Run(ctx context.Context, sess *dbconn.Session, opts Options) (*model.Result
 	res.Platforms = pr.Platforms
 	res.SideEffects = pr.SideEffects
 	res.Warnings = append(res.Warnings, pr.Warnings...)
+	res.Unfinished = pr.Unfinished
 
 	sampler := &sample.Sampler{DB: sess.DB, MaxValueLen: opts.MaxValueLen, Timeout: queryTimeout, Hex: hexColumn(pr)}
 	ids := infer.NewIDValues()
@@ -132,13 +133,18 @@ func Run(ctx context.Context, sess *dbconn.Session, opts Options) (*model.Result
 		}
 
 		var r tableReads
+		why := "" // why the table's read isn't finished
 		switch {
 		case len(t.Columns) == 0:
-			ts.Error = noColumns
+			ts.Error, why = noColumns, "no columns listed"
 		case opts.Samples:
 			r = readTable(ctx, sess, sampler, t, meta, pr, opts, b)
+			if r.kv != nil {
+				why = r.kv.stopped
+			}
 			if r.sampleErr != nil {
 				ts.Error = dbconn.ErrorText(r.sampleErr)
+				why = ts.Error
 			}
 			if r.s != nil {
 				ids.Collect(t, r.s)
@@ -147,6 +153,10 @@ func Run(ctx context.Context, sess *dbconn.Session, opts Options) (*model.Result
 		if ts.Error != "" {
 			res.Warnings = append(res.Warnings, fmt.Sprintf("could not sample %s: %s", t.Name, ts.Error))
 		}
+		if why != "" {
+			res.Unfinished = append(res.Unfinished, model.Unfinished{What: model.UnfinishedTable, CouldHide: model.SeverityCritical, Why: why})
+		}
+		res.Unfinished = append(res.Unfinished, r.rowFailed...)
 		judgeTable(res, t, ts, meta, r.s, r.kv, r.rows, r.rowWarns, pr, scanLimits)
 	}
 	if opts.Progress != nil {

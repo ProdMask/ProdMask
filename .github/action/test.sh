@@ -171,13 +171,13 @@ echo "Report written." >&2
 exit "$FAKE_EXIT"
 EOF
 chmod +x "$tmp/fake-prodmask"
-run_scan() { # run_scan <exit> <summary>; prints the step's log
+run_scan() { # run_scan <exit> <summary> [timeout]; prints the step's log
 	rm -f "$tmp/gh-out" "$tmp/gh-summary"
 	(
 		cd "$tmp" || exit 1
 		FAKE_ARGS="$tmp/args" FAKE_ENV="$tmp/env" FAKE_EXIT=$1 PM_BIN="$tmp/fake-prodmask" \
 			PRODMASK_DSN='mysql://ci@db.internal:3306/shop' PRODMASK_PASSWORD='canary-pw-7Qx' \
-			PM_SUMMARY=$2 PM_PRIVATE=false PM_REPORT="$tmp/reports/report.md" \
+			PM_SUMMARY=$2 PM_TIMEOUT=${3:-} PM_PRIVATE=false PM_REPORT="$tmp/reports/report.md" \
 			GITHUB_OUTPUT="$tmp/gh-out" GITHUB_STEP_SUMMARY="$tmp/gh-summary" \
 			bash "$here/action.sh" scan 2>&1
 	)
@@ -196,15 +196,31 @@ check "a clean scan passes" "exit-code=0" "$(grep '^exit-code=' "$tmp/gh-out")"
 check "summary: auto in a public repository writes none" "summary-written=false" "$(grep '^summary-written=' "$tmp/gh-out")"
 check "no summary file is touched" no "$([ -e "$tmp/gh-summary" ] && echo yes || echo no)"
 check "a bad summary value is refused" "prodmask action: summary is auto, true or false" "$(run_scan 0 maybe)"
+timeout_arg() { grep -A1 -x -e --timeout "$tmp/args" | tail -n 1; }
+check "no timeout input passes no --timeout" "" "$(timeout_arg)"
+for limit in 30s 2m 1h30m; do
+	run_scan 0 auto "$limit" >/dev/null
+	check "timeout: $limit reaches the command line" "$limit" "$(timeout_arg)"
+done
+rm -f "$tmp/args"
+for limit in 30 "30s --dsn x" 1.5m -5s; do
+	check "timeout: $limit is refused" "prodmask action: timeout is a time such as 30s or 2m" "$(run_scan 0 auto "$limit")"
+	check "timeout: $limit runs no scan" no "$([ -e "$tmp/args" ] && echo yes || echo no)"
+done
 
-# --- action.yml: every input used is declared, and no expression sits in a
-# run line, where a value could become script text.
+# --- action.yml: every input used is declared, every declared input reaches a
+# step, and no expression sits in a run line, where a value could become script
+# text.
 declared=$(awk '/^inputs:/ { f = 1; next } /^[a-z]/ { f = 0 } f && /^  [a-z-]+:$/ { sub(/:$/, ""); sub(/^ +/, ""); print }' "$root/action.yml")
 for used in $(grep -o 'inputs\.[a-z-]*' "$root/action.yml" | sed 's/^inputs\.//' | sort -u); do
 	printf '%s\n' "$declared" | grep -qx "$used" && r=yes || r=no
 	check "input $used is declared" yes "$r"
 done
-check "inputs are declared" "dsn password fail-on preset report summary version" "$(printf '%s\n' "$declared" | tr '\n' ' ' | sed 's/ $//')"
+for given in $declared; do
+	grep -qF ": \${{ inputs.$given }}" "$root/action.yml" && r=yes || r=no
+	check "input $given reaches a step" yes "$r"
+done
+check "inputs are declared" "dsn password fail-on preset timeout report summary version" "$(printf '%s\n' "$declared" | tr '\n' ' ' | sed 's/ $//')"
 check "no expression in a run line" "" "$(grep -n 'run:.*\${{' "$root/action.yml")"
 check "every run line is one line" "" "$(grep -n 'run: *[|>]' "$root/action.yml")"
 

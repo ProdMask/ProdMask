@@ -1,6 +1,7 @@
 package scan
 
 import (
+	"context"
 	"database/sql"
 	"encoding/hex"
 	"fmt"
@@ -127,13 +128,16 @@ func TestDemotedKeyFinding(t *testing.T) {
 // about failed or timed-out statements, and only those.
 func TestKVFailures(t *testing.T) {
 	kv := newKVRead()
-	kv.fail("could not read kv whole (statement timed out)")
+	kv.fail("could not read kv whole (timed out)", context.DeadlineExceeded)
 	kv.warn("kv has more than 200000 keys; the first 200000 by name were listed, and the keys presets know were probed")
-	kv.fail("stopped reading the keys of kv (statement timed out); the rest are judged by name")
+	kv.fail("stopped reading the keys of kv (cancelled); the rest are judged by name", context.Canceled)
 	kv.warn("the keys of kv were sampled, not listed (listing was turned off): only the keys in 30 sampled rows and those presets know were checked")
 	got := kv.failures()
 	if len(got) != 2 || !strings.HasPrefix(got[0], "could not") || !strings.HasPrefix(got[1], "stopped") || len(kv.warnings) != 4 {
 		t.Errorf("got %q of %d warnings", got, len(kv.warnings))
+	}
+	if kv.stopped != "timed out" {
+		t.Errorf("the first one failed because it %q", kv.stopped)
 	}
 }
 

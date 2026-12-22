@@ -210,24 +210,28 @@ func (s *Session) probe(ctx context.Context, cfg *mysql.Config, label string) (m
 	if limited {
 		params["sql_select_limit"] = noRowLimit
 	}
-	switch {
-	case hasVariable(ctx, conn, "transaction_read_only"):
-		params["transaction_read_only"] = "1"
-	case hasVariable(ctx, conn, "tx_read_only"):
-		params["tx_read_only"] = "1"
-	default:
+	readOnly, err := firstVariable(ctx, conn, "transaction_read_only", "tx_read_only")
+	if err != nil {
+		return nil, err
+	}
+	if readOnly != "" {
+		params[readOnly] = "1"
+	} else {
 		s.warn(noReadOnlyWarning)
 	}
-	switch {
-	case flavor == "mariadb" && hasVariable(ctx, conn, "max_statement_time"):
-		params["max_statement_time"] = strconv.FormatFloat(s.Timeout.Seconds(), 'f', -1, 64)
-		s.ServerTimeout = true
-	case flavor == "mysql" && hasVariable(ctx, conn, "max_execution_time"):
-		params["max_execution_time"] = strconv.FormatInt(s.Timeout.Milliseconds(), 10)
-		s.ServerTimeout = true
+	limit, err := timeLimitVariable(ctx, conn, flavor)
+	if err != nil {
+		return nil, err
+	}
+	switch limit {
+	case "max_statement_time":
+		params[limit] = strconv.FormatFloat(s.Timeout.Seconds(), 'f', -1, 64)
+	case "max_execution_time":
+		params[limit] = strconv.FormatInt(s.Timeout.Milliseconds(), 10)
 	default:
 		s.warn("the server has no statement timeout setting; slow queries are only stopped by the client-side timeout")
 	}
+	s.ServerTimeout = limit != ""
 
 	if privs := s.writePrivileges(ctx, conn); len(privs) > 0 {
 		s.warn(fmt.Sprintf("the scan user can change `%s` (%s). prodmask only reads, but a SELECT-only user is safer: "+
@@ -240,9 +244,31 @@ func (s *Session) probe(ctx context.Context, cfg *mysql.Config, label string) (m
 // transaction_read_only nor tx_read_only.
 const noReadOnlyWarning = "the server cannot mark the session read-only; every statement prodmask sends is still checked to be a read"
 
-func hasVariable(ctx context.Context, conn *sql.Conn, name string) bool {
-	var v sql.NullString
-	return conn.QueryRowContext(ctx, "SELECT @@SESSION."+name).Scan(&v) == nil
+// timeLimitVariable returns the session variable that holds the server's own
+// time limit for a statement, or "" on a server without one.
+func timeLimitVariable(ctx context.Context, conn *sql.Conn, flavor string) (string, error) {
+	if flavor == "mariadb" {
+		return firstVariable(ctx, conn, "max_statement_time")
+	}
+	return firstVariable(ctx, conn, "max_execution_time")
+}
+
+// firstVariable returns the first of these session variables that the server
+// has, or "". An error means that it doesn't have that one, unless the
+// statement was stopped or the connection lost: that says nothing about the
+// server, so the error comes back.
+func firstVariable(ctx context.Context, conn *sql.Conn, names ...string) (string, error) {
+	for _, name := range names {
+		var v sql.NullString
+		err := conn.QueryRowContext(ctx, "SELECT @@SESSION."+name).Scan(&v)
+		switch {
+		case err == nil:
+			return name, nil
+		case IsTimeout(err), connectionLost(err):
+			return "", fmt.Errorf("read %s: %w", name, err)
+		}
+	}
+	return "", nil
 }
 
 // noRowLimit is the sql_select_limit that lifts a server's own: 2^63-1, the

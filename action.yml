@@ -16,13 +16,17 @@ inputs:
     required: false
     default: ""
   fail-on:
-    description: "Fail the step if anything at this severity or above is found: none, low, medium, high or critical."
+    description: "Fail the step if anything at this severity or above is found, or if the scan couldn't look: none, low, medium, high or critical."
     required: false
     default: high
   preset:
     description: "Platform presets: auto, none, wordpress, woocommerce, magento2 or laravel."
     required: false
     default: auto
+  timeout:
+    description: The time limit for each statement, such as 30s.
+    required: false
+    default: ""
   report:
     description: Where to write the Markdown report. By default, a file in the runner's temporary folder.
     required: false
@@ -41,7 +45,7 @@ outputs:
     description: The path of the Markdown report.
     value: ${{ steps.scan.outputs.report }}
   exit-code:
-    description: "prodmask's exit status: 0 done, 1 error, 2 bad usage, 3 found something at or above fail-on."
+    description: "prodmask's exit status: 0 done, 1 an error or the scan couldn't look, 2 bad usage, 3 found something at or above fail-on."
     value: ${{ steps.scan.outputs.exit-code }}
   summary-written:
     description: true if the report was written to the job summary.
@@ -74,6 +78,7 @@ runs:
         PM_BIN: ${{ steps.install.outputs.bin }}
         PM_FAIL_ON: ${{ inputs.fail-on }}
         PM_PRESET: ${{ inputs.preset }}
+        PM_TIMEOUT: ${{ inputs.timeout }}
         PM_REPORT: ${{ inputs.report }}
         PM_SUMMARY: ${{ inputs.summary }}
         PM_PRIVATE: ${{ steps.visibility.outputs.private }}

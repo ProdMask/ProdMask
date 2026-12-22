@@ -92,6 +92,23 @@ func TestTableWithoutColumns(t *testing.T) {
 		}
 	}
 
+	// The other table has findings, but none is critical.
+	for _, flags := range [][]string{nil, {"--no-samples"}} {
+		for _, c := range []struct {
+			failOn, said string
+			code         int
+		}{
+			{"high", "prodmask: found high-severity items (--fail-on high)\n", ExitFindings},
+			{"critical", "prodmask: 1 table couldn't be finished (1 no columns listed), so the --fail-on critical gate fails. " +
+				"The report's warnings name it.\n", ExitError},
+		} {
+			code, _, said := scanJSON(t, reader.FormatDSN(), append([]string{"--fail-on", c.failOn}, flags...)...)
+			if code != c.code || said != c.said {
+				t.Errorf("scan %v --fail-on %s: status %d, and it says %q", flags, c.failOn, code, said)
+			}
+		}
+	}
+
 	dir := t.TempDir()
 	key := filepath.Join(dir, "leak.key")
 	if code, _, stderr := run(New("1.2.3"), "leak-check", "key", "--out", key); code != ExitOK {

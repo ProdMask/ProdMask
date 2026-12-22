@@ -95,6 +95,7 @@ type Result struct {
 	SideEffects   []model.SideEffect
 	RowSubjects   []RowSubject
 	Warnings      []string
+	Unfinished    []model.Unfinished // the reads that failed and could hide something
 }
 
 // ColumnHint returns the preset hint for a column, if any.
@@ -204,8 +205,22 @@ func (e *env) rel(platform, child, childCol, parent, parentCol string) {
 
 func (e *env) sideEffect(s model.SideEffect) { e.res.SideEffects = append(e.res.SideEffects, s) }
 
-// rows runs a small query and returns its rows as strings.
-func (e *env) rows(query string, args ...any) ([][]string, error) {
+// failed keeps a read that failed, for a gate to judge. Each read says what a
+// failure could hide: the highest severity among the side effects that are lost
+// with it, its own and those of the checks it decides about, or critical when
+// it adds keys to look up, since a value there can be a live secret.
+// SeverityNone means that nothing is lost but words.
+func (e *env) failed(hides model.Severity, err error) {
+	if err != nil && hides > model.SeverityNone {
+		e.res.Unfinished = append(e.res.Unfinished,
+			model.Unfinished{What: model.UnfinishedRead, CouldHide: hides, Why: dbconn.ErrorText(err)})
+	}
+}
+
+// rows runs a small query and returns its rows as strings. hides is what a
+// failure could hide, as failed says.
+func (e *env) rows(hides model.Severity, query string, args ...any) (out [][]string, err error) {
+	defer func() { e.failed(hides, err) }()
 	ctx, cancel := context.WithTimeout(e.ctx, e.timeout)
 	defer cancel()
 	rows, err := e.q.QueryContext(ctx, query, args...)
@@ -217,7 +232,6 @@ func (e *env) rows(query string, args ...any) ([][]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	var out [][]string
 	raw := make([]sql.RawBytes, len(cols))
 	dest := make([]any, len(cols))
 	for i := range raw {
@@ -236,17 +250,19 @@ func (e *env) rows(query string, args ...any) ([][]string, error) {
 	return out, rows.Err()
 }
 
-// count runs a COUNT query.
-func (e *env) count(query string, args ...any) (int64, error) {
+// count runs a COUNT query. hides is what a failure could hide, as failed says.
+func (e *env) count(hides model.Severity, query string, args ...any) (int64, error) {
 	ctx, cancel := context.WithTimeout(e.ctx, e.timeout)
 	defer cancel()
 	var n int64
 	err := e.q.QueryRowContext(ctx, query, args...).Scan(&n)
+	e.failed(hides, err)
 	return n, err
 }
 
-// options reads selected rows of a key/value settings table.
-func (e *env) options(table, keyCol, valueCol string, keys []string) map[string]string {
+// options reads selected rows of a key/value settings table. hides is what a
+// failure could hide, as failed says.
+func (e *env) options(hides model.Severity, table, keyCol, valueCol string, keys []string) map[string]string {
 	out := map[string]string{}
 	if len(keys) == 0 || !e.has(table, keyCol, valueCol) {
 		return out
@@ -261,7 +277,7 @@ func (e *env) options(table, keyCol, valueCol string, keys []string) map[string]
 	for i, k := range keys {
 		args[i] = k
 	}
-	rows, err := e.rows(q, args...)
+	rows, err := e.rows(hides, q, args...)
 	if err != nil {
 		e.warn(fmt.Sprintf("could not read settings from %s: %s", table, dbconn.ErrorText(err)))
 		return out

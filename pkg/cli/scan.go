@@ -1,10 +1,12 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -58,7 +60,8 @@ hundred rows per table, and a time limit on every statement. Reports list
 names, counts and categories, never the sampled values.
 
 Exit status: 0 done, 1 error, 2 bad usage, 3 found something at or above
---fail-on.
+--fail-on. With --fail-on it is also 1 when it couldn't look: no table to
+read, or a failed read that could hide a finding at or above it.
 
 With --dump FILE it scans a SQL dump file in place of a database, to check
 what a masker left behind. It reads the file twice, without a server: the
@@ -251,11 +254,97 @@ report and fails --fail-on with status 1, after the report. --dsn, --project,
 		fmt.Fprintln(stderr, "Report written.")
 	}
 
-	if threshold != model.SeverityNone && res.Summary.Highest >= threshold {
+	return scanStatus(stderr, res, threshold, *failOn)
+}
+
+// scanStatus prints the last word on stderr, so a CI log carries it even when
+// the report goes to a file, and works out the exit status of a scan of a
+// database or a dump. A gate fails closed whenever the scan couldn't look. A CI
+// log can be public, so its lines hold counts and reasons, and never a name.
+func scanStatus(stderr io.Writer, res *model.Result, threshold model.Severity, failOn string) int {
+	if threshold == model.SeverityNone {
+		return ExitOK
+	}
+	if res.Summary.Highest >= threshold {
 		fmt.Fprintf(stderr, "prodmask: found %s-severity items (--fail-on %s)\n", res.Summary.Highest, threshold)
 		return ExitFindings
 	}
+	tables, views := false, false
+	for _, t := range res.Tables {
+		tables = tables || t.Kind == "table" || t.Kind == "key/value"
+		views = views || t.Kind == "view"
+	}
+	if !tables {
+		said := "no tables were listed, so the --fail-on %s gate fails: the database is empty, or the login can't see its tables."
+		switch {
+		case res.Dump != nil && views:
+			said = "the dump holds only views of this database, and a scan doesn't read views, so the --fail-on %s gate fails."
+		case res.Dump != nil:
+			said = "the dump holds no tables of this database, so the --fail-on %s gate fails."
+		case views:
+			said = "only views were listed, and a scan doesn't read views, so the --fail-on %s gate fails."
+		}
+		fmt.Fprintf(stderr, "prodmask: "+said+"\n", failOn)
+		return ExitError
+	}
+	if res.Dump != nil {
+		if n := unreadCounted(res.Dump, res.Database); n > 0 {
+			what := report.Count(int64(n)) + " statements of the dump weren't"
+			if n == 1 {
+				what = "1 statement of the dump wasn't"
+			}
+			fmt.Fprintf(stderr, "prodmask: %s read, so the check at --fail-on %s is incomplete and the gate fails: see the report.\n", what, failOn)
+			return ExitError
+		}
+	}
+	if line := unfinishedLine(res.Unfinished, threshold, failOn); line != "" {
+		fmt.Fprintln(stderr, line)
+		return ExitError
+	}
 	return ExitOK
+}
+
+// unfinishedLine says how many tables and platform reads that could hide a
+// finding at or above the threshold weren't finished, and why. It is empty
+// when there are none.
+func unfinishedLine(all []model.Unfinished, threshold model.Severity, failOn string) string {
+	n, kinds, reasons := 0, map[string]int{}, map[string]int{}
+	for _, u := range all {
+		if u.CouldHide >= threshold {
+			n++
+			kinds[u.What]++
+			reasons[u.Why]++
+		}
+	}
+	if n == 0 {
+		return ""
+	}
+	var what, why []string
+	for _, k := range []string{model.UnfinishedTable, model.UnfinishedRead} {
+		switch kinds[k] {
+		case 0:
+		case 1:
+			what = append(what, "1 "+k)
+		default:
+			what = append(what, report.Count(int64(kinds[k]))+" "+k+"s")
+		}
+	}
+	// The most common reason first.
+	for _, r := range slices.SortedFunc(maps.Keys(reasons), func(a, b string) int {
+		return cmp.Or(reasons[b]-reasons[a], strings.Compare(a, b))
+	}) {
+		why = append(why, report.Count(int64(reasons[r]))+" "+r)
+	}
+	them := "them"
+	if n == 1 {
+		them = "it"
+	}
+	line := fmt.Sprintf("prodmask: %s couldn't be finished (%s), so the --fail-on %s gate fails. The report's warnings name %s.",
+		strings.Join(what, " and "), strings.Join(why, ", "), failOn, them)
+	if reasons["timed out"] > 0 {
+		line += " If reads time out, try a longer --timeout."
+	}
+	return line
 }
 
 // readProject reads the database settings of the app in dir, for --project,

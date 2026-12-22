@@ -248,6 +248,8 @@ Pin the action to a release tag. It downloads that release, verifies it against 
     fail-on: high
 ```
 
+The step also fails, with status 1, when the scan couldn't look; its log says why.
+
 In a **private** repository, the Markdown report is written to the job summary automatically and can be uploaded as an artifact:
 
 ```yaml
@@ -260,7 +262,7 @@ In a **private** repository, the Markdown report is written to the job summary a
 
 In a **public** repository, job summaries are suppressed by default (and you should omit artifact uploads) because reports name your tables and columns.
 
-**Inputs:** `dsn` (required), `password`, `fail-on`, `preset`, `report`, `summary` (`auto`, `true`, `false`), `version`.
+**Inputs:** `dsn` (required), `password`, `fail-on`, `preset`, `timeout`, `report`, `summary` (`auto`, `true`, `false`), `version`.
 **Outputs:** `report`, `exit-code`, `summary-written`.
 
 <details>

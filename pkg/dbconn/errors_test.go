@@ -2,8 +2,10 @@ package dbconn
 
 import (
 	"context"
+	"database/sql/driver"
 	"errors"
 	"fmt"
+	"net"
 	"testing"
 
 	"github.com/go-sql-driver/mysql"
@@ -40,5 +42,33 @@ func TestIsServerTimeLimit(t *testing.T) {
 	}
 	if IsServerTimeLimit(nil) || IsTimeout(nil) {
 		t.Error("no error counts as a time limit")
+	}
+}
+
+// TestErrorText checks that a failed statement is told in fixed words. The
+// server's own can repeat a value, and an error prodmask doesn't know can hold
+// the server's address.
+func TestErrorText(t *testing.T) {
+	address := &net.TCPAddr{IP: net.IPv4(192, 0, 2, 7), Port: 3306}
+	for _, c := range []struct {
+		err  error
+		want string
+	}{
+		{&mysql.MySQLError{Number: 1292, Message: "Incorrect value: 'Maria'"}, "MySQL error 1292"},
+		{&mysql.MySQLError{Number: 3024, Message: "Query execution was interrupted"}, "timed out"},
+		{context.DeadlineExceeded, "timed out"},
+		{context.Canceled, "cancelled"},
+		{mysql.ErrInvalidConn, "lost the connection"},
+		{driver.ErrBadConn, "lost the connection"},
+		{&net.OpError{Op: "read", Net: "tcp", Addr: address, Err: errors.New("connection reset")}, "query failed"},
+	} {
+		for _, err := range []error{c.err, fmt.Errorf("list tables: %w", c.err)} {
+			if got := ErrorText(err); got != c.want {
+				t.Errorf("%v: %q, want %q", err, got, c.want)
+			}
+		}
+	}
+	if got := ErrorText(nil); got != "" {
+		t.Errorf("no error: %q", got)
 	}
 }

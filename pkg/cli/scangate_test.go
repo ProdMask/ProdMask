@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/go-sql-driver/mysql"
 
 	"github.com/ProdMask/ProdMask/internal/testdb"
+	"github.com/ProdMask/ProdMask/pkg/model"
 )
 
 // makeDatabase makes a database for one test, runs the test's statements in it,
@@ -168,5 +170,180 @@ func TestScanFindsCrowdedOutSettings(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestScanDumpNothingToJudge scans dumps that hold no table to judge, which a
+// gate fails, and two that do.
+func TestScanDumpNothingToJudge(t *testing.T) {
+	const (
+		noTables  = "prodmask: the dump holds no tables of this database, so the --fail-on high gate fails.\n"
+		onlyViews = "prodmask: the dump holds only views of this database, and a scan doesn't read views, so the --fail-on high gate fails.\n"
+	)
+	for _, c := range []struct{ name, sql, said string }{
+		{"no tables", "", noTables},
+		{"routines only", "DELIMITER ;;\nCREATE PROCEDURE `tidy`() BEGIN SELECT 1; END ;;\nDELIMITER ;\n", noTables},
+		{"views only", "/*!50001 CREATE VIEW `latest` AS SELECT 1 AS `id`*/;\n", onlyViews},
+		{"rows with no CREATE TABLE", "INSERT INTO `things` (`id`, `note`) VALUES (1,'x');\n", ""},
+		{"a table", "CREATE TABLE `things` (`id` int NOT NULL, `note` varchar(100), PRIMARY KEY (`id`));\nINSERT INTO `things` VALUES (1,'x');\n", ""},
+	} {
+		path := writeDump(t, dumpHead+c.sql)
+		for _, flags := range [][]string{nil, {"--no-samples"}} {
+			want := ExitOK
+			if c.said != "" {
+				want = ExitError
+			}
+			code, stdout, stderr := scanDump(t, append([]string{"--dump", path, "--fail-on", "high"}, flags...)...)
+			if code != want || stderr != c.said {
+				t.Errorf("%s, %v, with the gate: status %d, want %d, and standard error %q", c.name, flags, code, want, stderr)
+			}
+			code, plain, stderr := scanDump(t, append([]string{"--dump", path}, flags...)...)
+			if code != ExitOK || stderr != "" {
+				t.Errorf("%s, %v, with no gate: status %d, and standard error %q", c.name, flags, code, stderr)
+			}
+			if normalise(plain) != normalise(stdout) {
+				t.Errorf("%s, %v: the gate changes the report:\n%s\nwithout:\n%s", c.name, flags, stdout, plain)
+			}
+		}
+	}
+}
+
+// TestScanNothingToJudge scans a database with no tables, and one with a view
+// alone. The scan can look at neither, so a gate fails.
+func TestScanNothingToJudge(t *testing.T) {
+	for _, c := range []struct {
+		name, said string
+		statements []string
+	}{
+		{"empty", "prodmask: no tables were listed, so the --fail-on low gate fails: the database is empty, or the login can't see its tables.\n", nil},
+		{"view", "prodmask: only views were listed, and a scan doesn't read views, so the --fail-on low gate fails.\n",
+			[]string{"CREATE VIEW latest AS SELECT 1 AS id, 'x' AS email"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dsn := makeDatabase(t, "prodmask_cli_fixture_gate_"+c.name, c.statements...)
+			for _, flags := range [][]string{nil, {"--no-samples"}} {
+				if code, _, said := scanJSON(t, dsn, append([]string{"--fail-on", "low"}, flags...)...); code != ExitError || said != c.said {
+					t.Errorf("%v with the gate: status %d, and it says %q", flags, code, said)
+				}
+				if code, _, said := scanJSON(t, dsn, flags...); code != ExitOK || said != "" {
+					t.Errorf("%v with no gate: status %d, and it says %q", flags, code, said)
+				}
+			}
+		})
+	}
+}
+
+// TestScanFailedPlatformRead scans a shop where one platform read fails and
+// every other read works: its webhooks table is a view, which the server lists
+// and can't read. It could hide a high finding, and no critical one.
+func TestScanFailedPlatformRead(t *testing.T) {
+	const database = "prodmask_cli_fixture_gate_webhooks"
+	dsn := makeDatabase(t, database, append(shopTables(),
+		"CREATE TABLE pair (n INT NOT NULL PRIMARY KEY, status VARCHAR(20) NOT NULL)",
+		"INSERT INTO pair VALUES (1, 'active'), (2, 'active')",
+		"CREATE VIEW wp_wc_webhooks AS SELECT n AS webhook_id, status FROM pair WHERE n = (SELECT n FROM pair)")...)
+
+	db, err := sql.Open("mysql", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var n int
+	if err := db.QueryRow("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'wp_wc_webhooks'", database).Scan(&n); err != nil || n != 2 {
+		t.Fatalf("the server lists %d columns of the view, want 2: %v", n, err)
+	}
+	const tooManyRows = 1242
+	var my *mysql.MySQLError
+	if err := db.QueryRow("SELECT COUNT(*) FROM wp_wc_webhooks WHERE status = 'active'").Scan(&n); !errors.As(err, &my) || my.Number != tooManyRows {
+		t.Fatalf("reading the view gives %v, want error %d", err, tooManyRows)
+	}
+
+	const warning = "could not count webhooks: MySQL error 1242"
+	for _, c := range []struct {
+		failOn, said string
+		code         int
+	}{
+		{"high", "prodmask: 1 platform read couldn't be finished (1 MySQL error 1242), so the --fail-on high gate fails. The report's warnings name it.\n", ExitError},
+		{"critical", "", ExitOK},
+		{"none", "", ExitOK},
+	} {
+		code, res, said := scanJSON(t, dsn, "--fail-on", c.failOn)
+		if code != c.code || said != c.said {
+			t.Errorf("scan --fail-on %s: status %d, and it says %q", c.failOn, code, said)
+		}
+		if !slices.Contains(res.Warnings, warning) {
+			t.Errorf("scan --fail-on %s: no %q among %q", c.failOn, warning, res.Warnings)
+		}
+	}
+}
+
+// TestScanStatus checks each rule of the gate, in its order, with its exact
+// words. They name nothing from the database.
+func TestScanStatus(t *testing.T) {
+	const canary = "zq7canary_people"
+	listed := func(kinds ...string) (out []model.TableSummary) {
+		for _, k := range kinds {
+			out = append(out, model.TableSummary{Name: canary, Kind: k, Error: "timed out"})
+		}
+		return out
+	}
+	found := func(s model.Severity) model.Summary { return model.Summary{Highest: s} }
+	table := func(why string) model.Unfinished {
+		return model.Unfinished{What: model.UnfinishedTable, CouldHide: model.SeverityCritical, Why: why}
+	}
+	read := func(hides model.Severity, why string) model.Unfinished {
+		return model.Unfinished{What: model.UnfinishedRead, CouldHide: hides, Why: why}
+	}
+	const high, medium, critical, none = model.SeverityHigh, model.SeverityMedium, model.SeverityCritical, model.SeverityNone
+	const longer = " If reads time out, try a longer --timeout."
+	unread := &model.DumpInfo{Unread: 1, UnreadList: []model.DumpUnread{{Database: "shop"}}}
+	for _, c := range []struct {
+		name   string
+		res    model.Result
+		failOn model.Severity
+		code   int
+		said   string
+	}{
+		{"no gate, no tables", model.Result{}, none, ExitOK, ""},
+		{"no gate, unread tables", model.Result{Tables: listed("table"), Unfinished: []model.Unfinished{table("timed out")}, Summary: found(critical)},
+			none, ExitOK, ""},
+		{"a finding at the threshold", model.Result{Tables: listed("table"), Summary: found(high)}, high, ExitFindings,
+			"prodmask: found high-severity items (--fail-on high)\n"},
+		{"a finding above it, beside unread tables", model.Result{Tables: listed("table"), Summary: found(critical),
+			Unfinished: []model.Unfinished{table("timed out")}}, medium, ExitFindings, "prodmask: found critical-severity items (--fail-on medium)\n"},
+		{"a finding below it", model.Result{Tables: listed("table"), Summary: found(medium)}, high, ExitOK, ""},
+		{"no tables", model.Result{}, high, ExitError,
+			"prodmask: no tables were listed, so the --fail-on high gate fails: the database is empty, or the login can't see its tables.\n"},
+		{"a sequence alone", model.Result{Tables: listed("sequence")}, high, ExitError,
+			"prodmask: no tables were listed, so the --fail-on high gate fails: the database is empty, or the login can't see its tables.\n"},
+		{"only views", model.Result{Tables: listed("view", "view")}, high, ExitError,
+			"prodmask: only views were listed, and a scan doesn't read views, so the --fail-on high gate fails.\n"},
+		{"only views, and a read that failed", model.Result{Tables: listed("view"), Unfinished: []model.Unfinished{read(high, "timed out")}}, high, ExitError,
+			"prodmask: only views were listed, and a scan doesn't read views, so the --fail-on high gate fails.\n"},
+		{"a view beside a table", model.Result{Tables: listed("view", "table")}, high, ExitOK, ""},
+		{"a key/value table alone", model.Result{Tables: listed("key/value")}, high, ExitOK, ""},
+		{"tables and reads", model.Result{Tables: listed("table"), Unfinished: []model.Unfinished{table("no columns listed"), table("timed out"),
+			read(high, "timed out"), read(critical, "timed out"), read(high, "timed out")}}, high, ExitError,
+			"prodmask: 2 tables and 3 platform reads couldn't be finished (4 timed out, 1 no columns listed), " +
+				"so the --fail-on high gate fails. The report's warnings name them." + longer + "\n"},
+		{"only those at the threshold count", model.Result{Tables: listed("table"), Unfinished: []model.Unfinished{read(medium, "timed out"),
+			read(high, "MySQL error 1146"), read(high, "MySQL error 1142")}}, high, ExitError,
+			"prodmask: 2 platform reads couldn't be finished (1 MySQL error 1142, 1 MySQL error 1146), " +
+				"so the --fail-on high gate fails. The report's warnings name them.\n"},
+		{"a read below the threshold", model.Result{Tables: listed("table"), Unfinished: []model.Unfinished{read(high, "timed out")}}, critical, ExitOK, ""},
+		{"one table", model.Result{Tables: listed("table"), Unfinished: []model.Unfinished{table("timed out")}}, critical, ExitError,
+			"prodmask: 1 table couldn't be finished (1 timed out), so the --fail-on critical gate fails. The report's warnings name it." + longer + "\n"},
+		{"a dump with no tables", model.Result{Dump: unread}, high, ExitError,
+			"prodmask: the dump holds no tables of this database, so the --fail-on high gate fails.\n"},
+		{"a dump with only views", model.Result{Dump: &model.DumpInfo{}, Tables: listed("view")}, high, ExitError,
+			"prodmask: the dump holds only views of this database, and a scan doesn't read views, so the --fail-on high gate fails.\n"},
+		{"a dump's unread statement", model.Result{Database: "shop", Dump: unread, Tables: listed("table")}, high, ExitError,
+			"prodmask: 1 statement of the dump wasn't read, so the check at --fail-on high is incomplete and the gate fails: see the report.\n"},
+		{"an unread statement of another database", model.Result{Database: "blog", Dump: unread, Tables: listed("table")}, high, ExitOK, ""},
+	} {
+		var b strings.Builder
+		if code := scanStatus(&b, &c.res, c.failOn, c.failOn.String()); code != c.code || b.String() != c.said {
+			t.Errorf("%s: status %d, want %d, and it says\n%swant\n%s", c.name, code, c.code, b.String(), c.said)
+		}
 	}
 }

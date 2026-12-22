@@ -99,13 +99,14 @@ These don't go with `--dump`, and give exit status 2: `--dsn` and `--project`, `
 
 ## The gate
 
-`--fail-on` works as it does on a database, with one addition: a statement that wasn't read can hide a finding, so it fails the gate too.
+`--fail-on` works as it does on a database: a finding fails the gate, and so does a file with nothing to judge (no tables of the database, or only views) or a statement that wasn't read.
 
 It fails on any column named or shaped like personal data or a secret whose finding is at or above `--fail-on`, so it suits a dump meant to leave personal data out altogether, such as an export of a shop's product tables alone. A masker's fakes keep their shape, and an emptied column keeps its name, so gate a masked dump on [the leak check](leak-check.md#a-dump-file) instead.
 
 | Case | Exit |
 |---|---|
 | a finding at or above `--fail-on` | 3, whatever else is unread |
+| no such finding, and no tables of the database or only views | 1, after the report, with a line on standard error |
 | no such finding, and a statement was left unread | 1, after the report, with a line on standard error |
 | everything read, nothing at the threshold | 0 |
 | no `--fail-on` | 0; the report lists everything |

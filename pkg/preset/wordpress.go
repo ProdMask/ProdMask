@@ -146,7 +146,7 @@ func saltHint() *detect.Hint {
 }
 
 func (e *env) siteOptions(p string) map[string]string {
-	return e.options(p+"options", "option_name", "option_value", []string{
+	return e.options(model.SeverityCritical, p+"options", "option_name", "option_value", []string{
 		"db_version", "woocommerce_version", "woocommerce_custom_orders_table_enabled",
 	})
 }
@@ -251,7 +251,7 @@ func (e *env) wordpressMail(p string) {
 	for i, m := range mailPlugins {
 		keys[i] = m.option
 	}
-	opts := e.options(p+"options", "option_name", "option_value", keys)
+	opts := e.options(model.SeverityCritical, p+"options", "option_name", "option_value", keys)
 	for _, m := range mailPlugins {
 		raw, ok := opts[m.option]
 		if !ok || strings.TrimSpace(raw) == "" {
@@ -379,7 +379,7 @@ func (e *env) wooGateways(p string) {
 	if !e.has(opts, "option_name", "option_value") {
 		return
 	}
-	rows, err := e.rows("SELECT option_name, LEFT(option_value, 65535) FROM "+sample.QuoteIdent(opts)+
+	rows, err := e.rows(model.SeverityCritical, "SELECT option_name, LEFT(option_value, 65535) FROM "+sample.QuoteIdent(opts)+
 		" WHERE (option_name LIKE ? ESCAPE '!' OR option_name = 'woocommerce-ppcp-settings') AND ("+holdsLiveWord("option_value")+") LIMIT 300",
 		"woocommerce!_%!_settings")
 	if err != nil {
@@ -416,7 +416,7 @@ func (e *env) wooWebhooks(p string) {
 	if !e.has(t, "status") {
 		return
 	}
-	n, err := e.count("SELECT COUNT(*) FROM " + sample.QuoteIdent(t) + " WHERE status = 'active'")
+	n, err := e.count(model.SeverityHigh, "SELECT COUNT(*) FROM "+sample.QuoteIdent(t)+" WHERE status = 'active'")
 	if err != nil {
 		e.warn(fmt.Sprintf("could not count webhooks: %s", dbconn.ErrorText(err)))
 		return
@@ -437,7 +437,7 @@ func (e *env) actionScheduler(p string) {
 		return
 	}
 	q := sample.QuoteIdent(t)
-	rows, err := e.rows("SELECT hook, COUNT(*) FROM "+q+" WHERE status = 'pending' AND hook LIKE ? ESCAPE '!'"+
+	rows, err := e.rows(model.SeverityCritical, "SELECT hook, COUNT(*) FROM "+q+" WHERE status = 'pending' AND hook LIKE ? ESCAPE '!'"+
 		" GROUP BY hook ORDER BY hook LIMIT 100", "%scheduled!_subscription!_payment%")
 	if err != nil {
 		e.warn(fmt.Sprintf("could not count scheduled subscription payments: %s", dbconn.ErrorText(err)))
@@ -451,7 +451,7 @@ func (e *env) actionScheduler(p string) {
 			Fix: "Cancel these actions in the copy, or make sure WooCommerce Subscriptions starts in staging mode",
 		})
 	}
-	total, err := e.count("SELECT COUNT(*) FROM " + q + " WHERE status = 'pending'")
+	total, err := e.count(model.SeverityMedium, "SELECT COUNT(*) FROM "+q+" WHERE status = 'pending'")
 	if err != nil {
 		e.warn(fmt.Sprintf("could not count scheduled actions: %s", dbconn.ErrorText(err)))
 		return
@@ -459,7 +459,7 @@ func (e *env) actionScheduler(p string) {
 	if total == 0 {
 		return
 	}
-	rows, err = e.rows("SELECT hook, COUNT(*) FROM " + q + " WHERE status = 'pending' GROUP BY hook ORDER BY COUNT(*) DESC LIMIT 10")
+	rows, err = e.rows(model.SeverityNone, "SELECT hook, COUNT(*) FROM "+q+" WHERE status = 'pending' GROUP BY hook ORDER BY COUNT(*) DESC LIMIT 10")
 	if err != nil {
 		e.warn(fmt.Sprintf("could not group scheduled actions: %s", dbconn.ErrorText(err)))
 	}
