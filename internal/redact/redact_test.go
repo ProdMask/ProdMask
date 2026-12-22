@@ -154,6 +154,21 @@ func TestRenamed(t *testing.T) {
 	}
 }
 
+// A table's number key is judged by its name, and so is the key renamed.
+func TestNumberKey(t *testing.T) {
+	subscribers := table("subscribers", "msisdn bigint", "visits int")
+	subscribers.PrimaryKey = []string{"msisdn"}
+	h := newHarness(false, nil, subscribers)
+	for stmt, col := range map[string]string{
+		"SELECT s.msisdn FROM subscribers s":      "s.msisdn BIGINT",
+		"SELECT s.msisdn AS m FROM subscribers s": "s.m BIGINT",
+	} {
+		if got := h.run(stmt, []string{col}, []Value{text("306900000001")}).Rows[0][0]; kindOf(got) != "phone" {
+			t.Errorf("%s: %v", stmt, got)
+		}
+	}
+}
+
 func TestAttribution(t *testing.T) {
 	orders := table("orders", "id int", "customer_id int", "status varchar")
 	h := newHarness(false, nil, customers(), orders)

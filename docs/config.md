@@ -100,6 +100,8 @@ A number column takes only numbers. Where the data's own fake isn't one, such as
 
 Number columns joined by a foreign key, declared or confirmed by the values, get one rule, so that their rows still match in the copy: the best finding any of them has goes on all of them, unless its rule empties the column, as a birth date's does. The report's reasons say which column a finding came from; the starter config's comment doesn't. If you change the rule of one, such as to `keep`, change the others too. Where the column the others point at is an `AUTO_INCREMENT` key, the numbers are references, and a finding on them is written commented out. So they are where it's only named an ID, as `accounts.id` is, unless the values fit the finding or its name is a national ID's, such as `cpf`. Columns of two number types, such as an `INT` and a `BIGINT`, can only be joined by their values, and their rows may not match in the copy. The scan gives no such rule to a foreign key of two or more columns, to a link that depends on a type column, or to one that's only likely: there, write the same mask at both ends yourself. Where the type column names more than one table, put that mask in a `rows:` rule for the rows of the one type, since the others hold IDs.
 
+A number that is a table's primary key, such as `msisdn`, is found by its name only, since ordinary IDs can read as card numbers; values that don't fit the name still lower the finding. One the server fills (`AUTO_INCREMENT`) isn't judged.
+
 ## tables
 
 The starter config writes one entry per table that needs a rule:

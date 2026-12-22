@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -422,12 +423,18 @@ func matchNumberLinks(res *model.Result, schema *model.Schema) {
 		f := *g.best // its source stays what found it
 		f.Table, f.Column, f.RowMasks, f.Sampled, f.Matched, f.Note = e.table, e.column, nil, 0, 0, ""
 		f.Reasons = []string{"relationships join it to " + g.from.table + "." + g.from.column + ", so both take one mask"}
+		if schema.Table(e.table).SinglePK() == columns[e] {
+			f.Note = sameNumbers
+		}
 		out = append(out, f)
 		changed[e.table] = true
 	}
 	res.Findings = out
 	recount(res, changed)
 }
+
+// sameNumbers is the note on a number key that a copy replaces.
+const sameNumbers = "a column that holds the same numbers with no foreign key needs the same mask too"
 
 // fakes reports a finding whose mask makes another value of the original's
 // kind, and clears one whose mask empties the column.
@@ -459,7 +466,7 @@ func analyzeColumns(t *model.Table, s *sample.Sample, pr *preset.Result, meta *p
 	pk := t.SinglePK()
 	var out []model.Finding
 	for _, c := range t.Columns {
-		if c.AutoIncrement() || (c == pk && sample.IsInteger(c)) {
+		if c.AutoIncrement() {
 			continue
 		}
 		if meta != nil && (strings.EqualFold(c.Name, meta.Key) || strings.EqualFold(c.Name, meta.Value)) {
@@ -487,7 +494,17 @@ func analyzeColumns(t *model.Table, s *sample.Sample, pr *preset.Result, meta *p
 				}
 			}
 		}
-		out = append(out, detect.Analyze(sub, p)...)
+		found := detect.Analyze(sub, p)
+		if c == pk && sample.IsInteger(c) {
+			// A number key is judged by its name alone: its values are IDs, which
+			// read as cards or phone numbers by chance. A key can't be emptied, so
+			// only a mask that makes another number says anything of it.
+			found = slices.DeleteFunc(found, func(f model.Finding) bool { return f.Source == "value" || !fakes(&f) })
+			for i := range found {
+				found[i].Note = addNote(found[i].Note, sameNumbers)
+			}
+		}
+		out = append(out, found...)
 	}
 	return out
 }

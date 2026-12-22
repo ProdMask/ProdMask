@@ -190,6 +190,7 @@ func TestDumpNumberLinks(t *testing.T) {
 		want          string
 	}{
 		{"msisdn bigint", "msisdn bigint", phones, "child.msisdn fake_phone, parent.msisdn fake_phone"},
+		{"subscriber bigint", "msisdn bigint", phones, "child.subscriber fake_phone, parent.msisdn fake_phone"},
 		{"msisdn bigint", "id bigint", phones, "child.msisdn fake_phone, parent.id fake_phone"},
 		{"account_number bigint", "id bigint AUTO_INCREMENT", ids, ""},
 		{"account_number bigint", "id bigint", ids, ""},
@@ -213,6 +214,9 @@ func TestDumpNumberLinks(t *testing.T) {
 		for _, f := range res.Findings {
 			if f.Confidence > model.ConfidenceLow {
 				got = append(got, f.Table+"."+f.Column+" "+f.Mask)
+				if n := strings.Count(f.Note, sameNumbers); f.Table == "parent" && n != 1 {
+					t.Errorf("%s -> %s: the parent's note says %d times that other columns need its mask: %q", c.child, c.parent, n, f.Note)
+				}
 			}
 		}
 		slices.Sort(got)

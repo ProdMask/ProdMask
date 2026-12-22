@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/ProdMask/ProdMask/pkg/detect"
+	"github.com/ProdMask/ProdMask/pkg/fixture"
 	"github.com/ProdMask/ProdMask/pkg/model"
 	"github.com/ProdMask/ProdMask/pkg/preset"
 	"github.com/ProdMask/ProdMask/pkg/sample"
@@ -393,5 +394,48 @@ func TestLaravelCache(t *testing.T) {
 	}
 	if m := KeyValueTable(cache, &preset.Result{}); m == nil || m.Key != "key" {
 		t.Errorf("a cache table without the preset: %+v", m)
+	}
+}
+
+// TestNumberKeysByName: an integer primary key is found by its name, where that
+// asks for another number, but not by values alone, since IDs read as card
+// numbers by chance; and an AUTO_INCREMENT key never.
+func TestNumberKeysByName(t *testing.T) {
+	card := fixture.Samples(3, 1)["card"][0]
+	for _, c := range []struct {
+		key, extra string
+		value      string
+		want       string
+	}{
+		{"msisdn", "", "306900000101", "phone fake_phone"},
+		{"account_number", "", "10023004", "bank_account fake_number"},
+		{"card_number", "", card, "card_number test_card"},
+		{"ip", "", "3232235777", "ip_address fake_ip"},
+		{"msisdn", "auto_increment", "306900000101", ""},
+		{"id", "", card, ""},
+		{"order_id", "", card, ""},
+		{"reference", "", card, ""},
+		{"birth_date", "", "19850314", ""}, // a table of dates
+		{"birth_year", "", "1985", ""},
+	} {
+		key := col(c.key, "bigint")
+		key.Extra = c.extra
+		table := &model.Table{Name: "subscribers", Columns: []*model.Column{key, col("plan", "varchar")}, PrimaryKey: []string{c.key}}
+		s := &sample.Sample{Columns: table.Columns, Hex: []bool{false, false}}
+		for range 5 {
+			s.Rows = append(s.Rows, []sql.NullString{{String: c.value, Valid: true}, {String: "basic", Valid: true}})
+		}
+		got := ""
+		for _, f := range analyzeColumns(table, s, preset.Detect(context.Background(), nil, &model.Schema{}, "none", 0), nil, false) {
+			if f.Column == c.key && f.Confidence > model.ConfidenceLow {
+				got += string(f.Category) + " " + f.Mask
+				if !strings.Contains(f.Note, sameNumbers) {
+					t.Errorf("a key named %s: the note is %q", c.key, f.Note)
+				}
+			}
+		}
+		if got != c.want {
+			t.Errorf("a key named %s (%s) holding %d-digit numbers: found %q, want %q", c.key, c.extra, len(c.value), got, c.want)
+		}
 	}
 }
