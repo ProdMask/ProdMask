@@ -85,7 +85,7 @@ func Analyze(sub Subject, p *Profile) []model.Finding {
 		Keys: sub.Keys, KeysPartial: sub.KeysPartial, Where: sub.Where}
 	dt := strings.ToLower(sub.DataType)
 	st := state{sampled: sub.Sampled, setting: sub.Setting, skipped: sub.Skipped, table: sub.Context, tc: tc,
-		ints: dt == "int" || dt == "integer" || dt == "bigint"}
+		ints: dt == "int" || dt == "integer" || dt == "bigint", tiny: dt == "tinyint"}
 	out := judge(base, nm, source, tokens, p, st, hint)
 	if p != nil && len(p.Paths) > 0 {
 		paths := judgePaths(base, sub.Context, Tokens(sub.Name), p)
@@ -172,6 +172,7 @@ type state struct {
 	// ints marks an INT or BIGINT column, which can hold an IPv4 address
 	// as its 32-bit number.
 	ints bool
+	tiny bool // a TINYINT, whose numbers end at 255
 }
 
 // Categories judged by name alone that numbers or code identifiers cannot be.
@@ -283,6 +284,9 @@ func judge(base model.Finding, nm *NameMatch, source string, tokens []string, p 
 		f.Category = nm.Category
 		f.Severity = pickSeverity(nm.Severity, nm.Category)
 		f.Mask = maskFor(nm.Category, tokens)
+		if nm.Mask != "" {
+			f.Mask = nm.Mask
+		}
 		if hint != nil && hint.Mask != "" {
 			f.Mask = hint.Mask
 		}
@@ -295,6 +299,14 @@ func judge(base model.Finding, nm *NameMatch, source string, tokens []string, p 
 			f.Reasons = []string{fmt.Sprintf("name contains %q", nm.Words)}
 		} else {
 			f.Reasons = []string{"known field (" + strings.TrimPrefix(source, "preset:") + " preset)"}
+		}
+		// A card's security code has three or four digits: a column under its name
+		// that never holds three holds a check's answers, such as M and N. A number
+		// column drops the zeros a code starts with, so there only flags are answers,
+		// a 1 among them: a cleared column holds zeros. A TINYINT holds no code.
+		if nm.Mask != "" && (st.tiny || p != nil && p.NonEmpty > 0 && p.leafMaxDigits() < 3 &&
+			(st.tc&tInt == 0 || p.Flag == p.NonEmpty && p.Zero < p.NonEmpty)) {
+			f.Severity, f.Mask, f.Note = pickSeverity(0, nm.Category), maskFor(nm.Category, tokens), ""
 		}
 		// A day, month or year of birth on its own, in a number column or
 		// as whole numbers: a fake date wouldn't fit, so the parts are

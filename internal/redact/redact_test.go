@@ -232,6 +232,8 @@ func TestKeyValueManyKinds(t *testing.T) {
 	}{
 		{`{"members":{"admin":{"name":"Ada Lovelace"},"jsmith":{"city":"Athens"},"user_10234":{"city":"Patras"}}}`,
 			[]string{"Ada Lovelace", "jsmith", "Athens", "user_10234", "Patras"}, []string{`{"members":{"admin":{"name":`}},
+		{`{"customer":{"name":"Ada Lovelace"},"card":{"card_verification_code":"123"},"theme":"dark"}`,
+			[]string{"Ada Lovelace", `"123"`}, []string{`"theme":"dark"`}},
 	} {
 		out := h.run("SELECT m.meta_key, m.meta_value FROM wp_usermeta m", []string{"m.meta_key VARCHAR", "m.meta_value LONGTEXT"},
 			[]Value{text("custom_block"), text(c.value)})

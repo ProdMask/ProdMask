@@ -20,6 +20,8 @@ Number columns joined by a foreign key, declared or confirmed by the values, now
 
 A primary key stored as a number, such as `msisdn`, is now judged by its name, unless the server fills it (`AUTO_INCREMENT`), and `prodmask mcp` replaces such keys. These are new findings, so a `--fail-on` gate that passed may fail, and a hash file for `prodmask leak-check` has to be made again to cover them.
 
+The starter config now writes `null`, not `keep`, for a card's security code, such as `cvv`, `cvc` or `card_verification_code`. Some of those names are new high findings, `card_verification_code` and Magento's `cc_cid_enc` among them, so a `--fail-on` gate that passed may fail. A column that only says how a check of the code went, such as `cvv_result`, is now a low finding, so a gate that failed on one may pass. `card_code` stays a high finding with `keep`, since gift and customer cards use that name too.
+
 ## v0.18.2
 
 `prodmask scan` warns about a table whose columns the server doesn't list, such as one the login can't read, and `leak-check hash` leaves that table out as not read. So a `compare --fail-on` gate that passed may fail.

@@ -11,6 +11,7 @@ type NameMatch struct {
 	Category model.Category
 	Words    string         // the words that matched, e.g. "first name"
 	Severity model.Severity // zero means the category default
+	Mask     string         // "" means the category's
 	Note     string
 	// Password marks a name that says a password is stored here: values
 	// that aren't hashes are then plain text or reversible encryption.
@@ -42,6 +43,7 @@ type nameRule struct {
 	// the key-shape guard and labels don't learn them.
 	keepOut bool
 	sev     model.Severity
+	mask    string // "" means the category's; a card's security code has its own
 	note    string
 }
 
@@ -158,6 +160,9 @@ func passwordWords(alt []string) bool {
 // PeopleWord reports whether a word names people, as users or members do.
 func PeopleWord(w string) bool { return peopleWords[w] }
 
+// neverStored is the note on a card's security code.
+const neverStored = "card security codes must never be stored (PCI DSS)"
+
 var nameRules = buildRules()
 
 func buildRules() []nameRule {
@@ -179,6 +184,29 @@ func buildRules() []nameRule {
 	accountWords := words("account accounts login logins")
 	for w := range peopleWords {
 		pwContext[w], accountWords[w] = true, true
+	}
+	// Storing a card's security code at all breaks PCI DSS. It's emptied, where a
+	// card's other details are kept, and a name that says more, such as
+	// cvv_status, is one of those: what a check of the code answered.
+	securityCode := func(alts string) nameRule {
+		r := rule(model.CatCardMeta, tStr|tSmallInt, alts, "status state result results response resp avs check checks checked "+
+			"match matches matched mismatch ok valid validated validation verify verified require requires required optional skip "+
+			"attempts tries retry retries present presence provided indicator pass passed fail failed failure failures error errors "+
+			"message messages msg reason score type date time text help rule setting settings")
+		r.after = words("verification") // card_verification_code is a code
+		r.sev, r.mask, r.note = model.SeverityHigh, "null", neverStored
+		return r
+	}
+	const securityCodes = "cvv|cvc|cvv2|cvc2|card security code|cc security code|card verification value|card verification code|" +
+		"card verification number"
+	// cc_cid is Magento's, card_cvn CyberSource's; a bare cvn is also a car's
+	// calibration number.
+	const shortCodes = "cc cid|cc cvn|card cvn"
+	// apart keeps a rule's words from the key-shape guard: as words it knows,
+	// ccv and cid would make a label of the key maria cid.
+	apart := func(r nameRule) nameRule {
+		r.keepOut = true
+		return r
 	}
 	rules := []nameRule{
 		func() nameRule {
@@ -231,11 +259,21 @@ func buildRules() []nameRule {
 			"card number|cc number|credit card|card num|cc num|pan|ccnum|cardnum|card no|credit card number",
 			"last 4 four type brand expiry exp month year holder owner name token hash masked mask bin issuer "+
 				"country ss enc"),
+		securityCode(securityCodes),
+		apart(securityCode(shortCodes)),
 		func() nameRule {
-			// Storing a card's security code at all breaks PCI DSS.
-			r := rule(model.CatCardMeta, tStr|tSmallInt, "cvv|cvc|cvv2|cvc2|card security code|card code", "")
-			r.sev = model.SeverityHigh
-			r.note = "card security codes must never be stored (PCI DSS)"
+			// CCV is a payment company too: ccv_customer_name is a name.
+			r := apart(securityCode("ccv|ccv code|ccv number|ccv no|ccv enc|ccv encrypted"))
+			r.last = true
+			return r
+		}(),
+		rule(model.CatCardMeta, tStr|tSmallInt, securityCodes, ""),
+		apart(rule(model.CatCardMeta, tStr|tSmallInt, shortCodes, "")),
+		func() nameRule {
+			// Gift, loyalty and customer cards have a card_code too, so it keeps
+			// its value.
+			r := rule(model.CatCardMeta, tStr|tSmallInt, "card code", "")
+			r.sev, r.note = model.SeverityHigh, neverStored
 			return r
 		}(),
 		rule(model.CatCardMeta, tStr|tSmallInt|tBigInt|tEnum,
@@ -507,7 +545,7 @@ func MatchName(tokens, ctx []string, tc typeClass) *NameMatch {
 		if (r.headNoun && !peopleHead(ctx)) || (r.msgs && (!aboutMessages(tokens, ctx) || msgThings[headWord(ctx)])) {
 			continue
 		}
-		return &NameMatch{Category: r.cat, Words: strings.Join(alt, " "), Severity: r.sev, Note: r.note,
+		return &NameMatch{Category: r.cat, Words: strings.Join(alt, " "), Severity: r.sev, Mask: r.mask, Note: r.note,
 			Password: passwordWords(alt), Messages: r.msgs}
 	}
 	return nil

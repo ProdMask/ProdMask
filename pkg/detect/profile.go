@@ -79,9 +79,9 @@ type Profile struct {
 	// Values that back or rule out other judgements: hardware IDs
 	// (Opaque), push notification tokens (Push), email addresses inside
 	// URLs (Inline), URLs and paths (URL), cryptocurrency addresses
-	// (Crypto), text with spaces and no merge tags (Spaced), and whole
-	// numbers (Whole).
-	Opaque, Push, Inline, URL, Crypto, Spaced, Whole int
+	// (Crypto), text with spaces and no merge tags (Spaced), whole numbers
+	// (Whole), and zeros among them (Zero).
+	Opaque, Push, Inline, URL, Crypto, Spaced, Whole, Zero int
 
 	// pw counts what each value could be under a password's name, split by
 	// whether it mixes two or more kinds of character. pwMarks counts the
@@ -284,6 +284,9 @@ func (p *Profile) addScalar(t string) {
 	p.addPassword(t)
 	if reDigitsOnly.MatchString(t) {
 		p.Whole++
+	}
+	if t == "0" {
+		p.Zero++
 	}
 	if ipNumber(t) {
 		p.ipNumbers++

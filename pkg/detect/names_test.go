@@ -1,6 +1,8 @@
 package detect
 
 import (
+	"cmp"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -389,6 +391,82 @@ func TestCVVSeverity(t *testing.T) {
 	m := MatchName(Tokens("cvv"), nil, tStr)
 	if m == nil || m.Severity != model.SeverityHigh || m.Note == "" {
 		t.Fatalf("cvv: got %+v, want high severity with a note", m)
+	}
+}
+
+// TestSecurityCodes: a card's security code is emptied. What a check of it
+// answered is one of the card's other details, which are kept; and so is
+// card_code, which names other cards' codes too, with the note.
+func TestSecurityCodes(t *testing.T) {
+	const code, detail, other = "high null, note true", "low keep, note false", "high keep, note true"
+	codes := func(n int, more ...string) []string {
+		var out []string
+		for i := range n {
+			out = append(out, fmt.Sprintf("%03d", 100+i))
+		}
+		return append(out, more...)
+	}
+	mixed := [][]string{nil, codes(3), codes(299, "12345"), codes(299, "4111111111111111"), {"3f9a1c2b7d4e8a01", "8b2e4f6a1c3d9b02"}}
+	for _, c := range []struct {
+		names  string     // varchar columns, or as a type after a colon says
+		values [][]string // each is tried alone; nil is not sampled
+		want   string
+	}{
+		{"payments.cvv payments.cvv2 payments.cvc payments.card_cvv payments.cc_cvv payments.card_security_code payments.ccv " +
+			"payments.card_verification_value payments.card_verification_code payments.card_verification_number payments.cvv_encrypted " +
+			"payments.cc_security_code members.cvv quote_payment.cc_cid_enc payments.cc_cid payments.card_cvn " +
+			"payments.card_ccv payments.ccv2 payments.ccv_code payments.ccv_number payments.ccv_no payments.ccv_enc payments.ccv_encrypted", mixed, code},
+		{"payments.cvv:smallint payments.cc_cid:int", [][]string{nil, {"123", "7"}, {"7", "45"}, {"0", "0", "0"}}, code},
+		{"payments.cvv_status payments.cvc_result payments.cvv2_match payments.cvv_response payments.cvc_check payments.cvv_present " +
+			"payments.cvv_mismatch payments.cvv_error payments.cvv_tries payments.cvv_message payments.require_cvv " +
+			"payments.cvv_state payments.cvv_type payments.cvv_date payments.cvv_avs payments.cvv_verify payments.cvv_verification " +
+			"payments.cvv_validation payments.cvv_text payments.cvv_score payments.cvv_ok payments.cvv_pass " +
+			"payments.cvv_fail payments.cvv_resp payments.cvv_retries payments.cvv_optional payments.skip_cvv " +
+			"payments.card_security_code_status payments.card_verification_code_result sales_order_payment.cc_cid_status " +
+			"payments.cc_last_4 payments.card_type payments.cc_exp_month", [][]string{nil}, detail},
+		{"payments.cvv payments.cc_cid_enc", [][]string{{"M", "N", "P"}, {"1", "0", "1"}, {"12", "7", "30"}}, detail},
+		{"payments.cvv:smallint payments.cc_cid:int", [][]string{{"1", "0", "1"}}, detail},
+		{"payments.cvv:tinyint payments.card_verification_code:tinyint", [][]string{nil, {"1", "0", "1"}, {"0", "1", "2"}, {"0", "0"}}, detail},
+		{"payments.card_code orders.gift_card_code customers.card_code", append(mixed, []string{"VIP2024", "GOLD123"}), other},
+	} {
+		for _, n := range strings.Fields(c.names) {
+			for _, values := range c.values {
+				n, dataType, _ := strings.Cut(n, ":")
+				table, column, _ := strings.Cut(n, ".")
+				sub := Subject{Table: table, Column: column, Name: column, DataType: cmp.Or(dataType, "varchar"), Context: Tokens(table), Sampled: values != nil}
+				var p *Profile
+				if values != nil {
+					p = NewProfileNamed(column)
+					for _, v := range values {
+						p.Add(v)
+					}
+				}
+				got := "nothing"
+				if fs := Analyze(sub, p); len(fs) == 1 && fs[0].Category == model.CatCardMeta && fs[0].Confidence > model.ConfidenceLow {
+					got = fmt.Sprintf("%v %s, note %v", fs[0].Severity, fs[0].Mask, strings.Contains(fs[0].Note, "PCI DSS"))
+				}
+				if got != c.want {
+					t.Errorf("%s with %d values: %s, want %s", n, len(values), got, c.want)
+				}
+			}
+		}
+	}
+	// CCV is a payment company too, so what follows its name speaks for itself.
+	for name, want := range map[string]string{"ccv_customer_name": "person_name", "ccv_city": "city", "ccv_customer_email": "email",
+		"ccv_api_key": "secret", "ccv_status": "", "ccv_check": "", "require_ccv": ""} {
+		got := ""
+		if m := MatchName(NameWords(name), Tokens("payments"), tStr); m != nil {
+			got = string(m.Category)
+		}
+		if got != want {
+			t.Errorf("%s reads as %q, not %q", name, got, want)
+		}
+	}
+	// A key such as maria cid must not read as a label.
+	for _, w := range []string{"ccv", "cid", "cvn"} {
+		if KnownWord(w) {
+			t.Errorf("the key guard knows %q", w)
+		}
 	}
 }
 
