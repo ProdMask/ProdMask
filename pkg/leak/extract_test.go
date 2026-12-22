@@ -170,6 +170,9 @@ func TestAllowlist(t *testing.T) {
 			t.Errorf("%q: %v", bad, err)
 		}
 	}
+	if a, err := NewAllowlist([]string{"fish&notes@shop-mail.dev", "o&#039;brien@shop-mail.dev"}); err != nil || !a.has("fish&notes@shop-mail.dev") || !a.has("o'brien@shop-mail.dev") {
+		t.Errorf("an address with an &, and one with an apostrophe's entity: %v, %+v", err, a)
+	}
 	a, err := NewAllowlist([]string{"Shop.Dev", "Jane@Gmail.com"})
 	if err != nil {
 		t.Fatal(err)
@@ -182,6 +185,52 @@ func TestAllowlist(t *testing.T) {
 		if a.has(addr) != want {
 			t.Errorf("%s: %v", addr, !want)
 		}
+	}
+}
+
+// TestExtractApostrophes: an address with an apostrophe gives the same two
+// readings however a text writes it, the whole and the part after it, so it
+// matches a file made before the whole was read. A quote right before an
+// address, which reads as an apostrophe of its, doesn't hide the address.
+func TestExtractApostrophes(t *testing.T) {
+	both := []string{"email:brien@shop-mail.dev", "email:sean.o'brien@shop-mail.dev"}
+	for _, v := range []string{"sean.o'brien@shop-mail.dev", "Mail Sean.O'Brien@shop-mail.dev", "sean.o\u2019brien@shop-mail.dev",
+		"<b>sean.o&#039;brien@shop-mail.dev</b>", `{"e":"sean.o\u0027brien@shop-mail.dev"}`, "('sean.o''brien@shop-mail.dev')"} {
+		if got := slices.Sorted(slices.Values(found(t, nil, wants{}, v))); !slices.Equal(got, both) {
+			t.Errorf("%q gives %q, not %q", v, got, both)
+		}
+	}
+	if got := slices.Sorted(slices.Values(found(t, nil, wants{}, "d'o'brien@shop-mail.dev"))); !slices.Equal(got, []string{"email:brien@shop-mail.dev", "email:d'o'brien@shop-mail.dev"}) {
+		t.Errorf("two apostrophes give %q: the second reading starts after the last", got)
+	}
+	if got := found(t, nil, wants{}, "sean.o%27brien@shop-mail.dev"); !slices.Equal(got, []string{"email:sean.o%27brien@shop-mail.dev"}) {
+		t.Errorf("a percent-encoded apostrophe gives %q: it's compared as written, as before", got)
+	}
+	for _, v := range []string{"jane@shop-mail.dev", "(u'jane@shop-mail.dev',)", "VALUES (N'jane@shop-mail.dev')", "scrivi all'jane@shop-mail.dev", "'abc''jane@shop-mail.dev'"} {
+		if got := found(t, nil, wants{}, v); !slices.Contains(got, "email:jane@shop-mail.dev") {
+			t.Errorf("%q gives %q, without the address itself", v, got)
+		}
+	}
+}
+
+// TestAllowedApostrophe: an allowed address with an apostrophe is kept out
+// wherever a text writes it, and its tail alone isn't.
+func TestAllowedApostrophe(t *testing.T) {
+	for v, want := range map[string][]string{
+		"Mail sean.o'brien@shop-mail.dev":        nil,
+		"<b>sean.o&#039;brien@shop-mail.dev</b>": nil,
+		"Mail brien@shop-mail.dev":               {"email:brien@shop-mail.dev"},
+		"de la part d'alice@shop-mail.dev":       {"email:d'alice@shop-mail.dev", "email:alice@shop-mail.dev"},
+	} {
+		for _, allowed := range []string{"sean.o'brien@shop-mail.dev", "Sean.O''Brien@shop-mail.dev", "sean.o\u2019brien@shop-mail.dev"} {
+			if got := found(t, []string{allowed}, wants{}, v); !slices.Equal(got, want) {
+				t.Errorf("%q gives %q, not %q, with %s allowed", v, got, want, allowed)
+			}
+		}
+	}
+	// An allowed address stays out where a word before it reads as part of it.
+	if got := found(t, []string{"alice@shop-mail.dev"}, wants{}, "de la part d'alice@shop-mail.dev"); len(got) != 0 {
+		t.Errorf("an allowed address after an elision gives %q", got)
 	}
 }
 

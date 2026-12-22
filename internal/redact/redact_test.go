@@ -248,6 +248,8 @@ func TestSpans(t *testing.T) {
 	}{
 		{"hash *2470C0C06DEE42FD1618BB99005ADCA2EC9D1E19 end", "2470C0C0", "[password_hash "},
 		{"write to zed@fixture-mail.gr", "zed@", "[email "},
+		{"write to sean.o'zed@fixture-mail.gr", "sean", "write to [email "},
+		{"write to sean.o&#039;zed@fixture-mail.gr", "sean", "write to [email "},
 		{"write to ada@example.com", "", "ada@example.com"},
 		{"card " + card + " here", card, "[card "},
 		{"card 4242424242424242 here", "", "4242424242424242"},

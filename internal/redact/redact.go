@@ -1449,17 +1449,42 @@ func (r *Redactor) piece(s string, flagged bool) (out string, ok bool) {
 var keyWord = regexp.MustCompile(`[^\s,;'"]+`)
 
 // keyNames replaces the data that key names carry, such as an address after
-// um_email_as_username_, as reports show it by *.
+// um_email_as_username_, as reports show it by *, and whole addresses that a
+// template would cut, as at an apostrophe or an accent.
 func (r *Redactor) keyNames(s string) string {
-	return keyWord.ReplaceAllStringFunc(s, func(k string) string {
-		t := detect.Template(k)
+	var parts []detect.Span
+	for _, w := range keyWord.FindAllStringIndex(s, -1) {
+		t := detect.Template(s[w[0]:w[1]])
 		before, _, ok := strings.Cut(t.Pattern, "*")
 		if t.Carries == "" || !ok {
-			return k
+			continue
 		}
 		after := t.Pattern[strings.LastIndexByte(t.Pattern, '*')+1:]
-		return before + r.Token(string(t.Carries), []byte(k[len(before):len(k)-len(after)])) + after
-	})
+		parts = append(parts, detect.Span{Start: w[0] + len(before), End: w[1] - len(after), Kind: string(t.Carries)})
+	}
+	for _, sp := range detect.FindSpans(s, r.finders) {
+		if sp.Kind != detect.SpanEmail {
+			continue
+		}
+		for _, p := range detect.DataPrefixes() {
+			if strings.HasPrefix(s[sp.Start:sp.End], p) {
+				sp.Start += len(p)
+			}
+		}
+		parts = append(parts, sp)
+	}
+	slices.SortStableFunc(parts, func(a, b detect.Span) int { return a.Start - b.Start })
+	var b strings.Builder
+	at := 0
+	for i := 0; i < len(parts); {
+		p := parts[i]
+		for i++; i < len(parts) && parts[i].Start < p.End; i++ {
+			p.End = max(p.End, parts[i].End)
+		}
+		b.WriteString(s[at:p.Start] + r.Token(p.Kind, []byte(s[p.Start:p.End])))
+		at = p.End
+	}
+	return b.String() + s[at:]
 }
 
 // profileKeys profiles each key's values in the result, as the scan

@@ -2,9 +2,12 @@ package detect
 
 import (
 	"fmt"
+	"math/rand/v2"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // uEsc writes a JSON \u escape of four hex digits.
@@ -60,6 +63,134 @@ func TestSpanEmails(t *testing.T) {
 	sp := FindSpans("ask a@example.com", SpanFinders())
 	if len(sp) != 1 || sp[0].Detail != "reserved" {
 		t.Errorf("reserved domain: %+v", sp)
+	}
+}
+
+// TestSpanEmailApostrophes: an address with an apostrophe in its local part is
+// one span, however the text writes the apostrophe, and a quote beside an
+// address stays outside it.
+func TestSpanEmailApostrophes(t *testing.T) {
+	const at = "@mail.fixture.gr"
+	key := "sk_" + "live_" + strings.Repeat("Zq7", 8)
+	checkSpans(t, SpanEmail, map[string][]string{
+		"Write to sean.o'brien" + at + " today":           {"sean.o'brien" + at},
+		"o'brien" + at:                                    {"o'brien" + at},
+		"jean-d'arc" + at + ", ya'akov.sha'ul" + at:       {"jean-d'arc" + at, "ya'akov.sha'ul" + at},
+		"d'\u00c1vila" + at:                               {"d'\u00c1vila" + at},
+		"sean.o\u2019brien" + at:                          {"sean.o\u2019brien" + at},
+		"sean.o''brien" + at + " and sean.o\\'brien" + at: {"sean.o''brien" + at, "sean.o\\'brien" + at},
+		"sean.o&#39;brien" + at + " &#039;x' &rsquo;":     {"sean.o&#39;brien" + at},
+		"sean.o&#x27;brien" + at:                          {"sean.o&#x27;brien" + at},
+		"sean.o&apos;brien" + at + ", o&rsquo;brien" + at: {"sean.o&apos;brien" + at, "o&rsquo;brien" + at},
+		"sean.o&#8217;brien" + at:                         {"sean.o&#8217;brien" + at},
+		"sean.o%27brien" + at:                             {"sean.o%27brien" + at},
+		`{"note":"sean.o\u0027brien` + at + `"}`:          {`sean.o\u0027brien` + at},
+		"'sean.o'brien" + at + "'":                        {"sean.o'brien" + at},
+		// Quotes and code around an address stay outside it.
+		"'jane" + at + "'":                         {"jane" + at},
+		"value='jane" + at + "'":                   {"jane" + at},
+		"('x','jane" + at + "')":                   {"jane" + at},
+		"'x'.'jane" + at + "' . '+'x" + at:         {"jane" + at, "x" + at},
+		"{'user':'sean','email':'jane" + at + "'}": {"jane" + at},
+		"'sean'@'10.0.0.1' and 3'jane" + at:        {"jane" + at},
+		"jane" + at + "'adoe" + at:                 {"jane" + at, "adoe" + at},
+		"key='" + key + "'jane" + at + " " + key:   {"jane" + at},
+	})
+	// Accepted: a word right before an opening quote, or an elision, reads as
+	// the address's, as d'angelo@ is one. And two addresses glued together by a
+	// letter keep today's reading.
+	checkSpans(t, SpanEmail, map[string][]string{
+		"u'jane" + at + "', return'joe" + at + "'": {"u'jane" + at, "return'joe" + at},
+		"de la part d'alice" + at:                  {"d'alice" + at},
+		"o'jane" + at + "\u00e9sean" + at:          {"mail.fixture.gr\u00e9sean" + at},
+	})
+	// An apostrophe doesn't move the end of a URL's password.
+	checkSpans(t, SpanURLPassword, map[string][]string{"https://admin:pa@&to=o\u2019brien" + at: {"pa@&to=o"}})
+	// A secret that ends in a letter right before the quote keeps its span, and
+	// the address keeps today's.
+	for _, secret := range []string{"sk_" + "live_" + strings.Repeat("Zq7", 7) + "Zqx", "$2y$10$" + strings.Repeat("aB3dE", 10) + "xyz"} {
+		s := secret + "'jane" + at
+		got := FindSpans(s, SpanFinders())
+		if len(got) != 2 || s[got[0].Start:got[0].End] != secret || s[got[1].Start:got[1].End] != "jane"+at {
+			t.Errorf("a secret right before the quote: %+v", got)
+		}
+	}
+}
+
+// TestEmailsHideNoLess: over random texts of the pieces that matter, whatever
+// the finders hide with today's reading of an address, its part after the last
+// apostrophe, they hide with the whole address too. Only a byte of a number
+// may show, of a phone, card, IBAN or IP address that overlaps the part an
+// address gains: it takes the digits glued to it, as an address does today.
+func TestEmailsHideNoLess(t *testing.T) {
+	today := SpanFinders()
+	for i, f := range today {
+		if f.Kind == SpanEmail {
+			today[i] = viewFinder(SpanEmail, func(v *TextView) []Span {
+				var out []Span
+				for _, e := range readEmails(v.Text) {
+					out = append(out, Span{Start: e.tail, End: e.end, Kind: SpanEmail, Detail: e.detail})
+				}
+				return out
+			})
+		}
+	}
+	numbers := map[string]bool{SpanPhone: true, SpanCard: true, SpanIBAN: true, SpanIP: true}
+	pieces := []string{"'", "'", "''", "\\'", "\u2019", "&#39;", "&rsquo;", "u'", "d'", "o", "sean", "brien", "\u00c1", "\u00e9", ".", "-", "_", "3", "42",
+		"@mail.fixture.gr", "@x.gr", "@", "jane@y.gr", " ", "=", ",", ":", "(", "\"", "/", "//", "password=", "https://user:", "sk_" + "live_" + strings.Repeat("Zq7", 7) + "Zqx",
+		"4111111111111111", "+30 210 555 0123", "192.168.1.20", "logo@2x.png", "\n"}
+	r := rand.New(rand.NewPCG(3, 11))
+	longer, excused := 0, 0
+	for range 60000 {
+		var b strings.Builder
+		for range 2 + r.IntN(12) {
+			b.WriteString(pieces[r.IntN(len(pieces))])
+		}
+		s := b.String()
+		after := FindSpans(s, SpanFinders())
+		hidden := make([]bool, len(s))
+		for _, sp := range after {
+			for i := sp.Start; i < sp.End; i++ {
+				hidden[i] = true
+			}
+		}
+		read := readEmails(s) // no piece is an escape, so its offsets are the value's
+		for _, e := range read {
+			if e.start < e.tail {
+				longer++
+			}
+		}
+	spans:
+		for _, sp := range FindSpans(s, today) {
+			for i := sp.Start; i < sp.End; i++ {
+				if hidden[i] {
+					continue
+				}
+				if numbers[sp.Kind] && slices.ContainsFunc(read, func(e emailRead) bool { return e.start < sp.End && sp.Start < e.tail }) {
+					excused++
+					continue spans
+				}
+				t.Fatalf("%q hides %s %q with today's reading, and shows byte %d with the whole address: %+v", s, sp.Kind, s[sp.Start:sp.End], i, after)
+			}
+		}
+	}
+	t.Logf("%d addresses read longer; %d numbers glued to one show in part", longer, excused)
+	if longer < 1000 {
+		t.Errorf("only %d addresses read longer: the texts test little", longer)
+	}
+}
+
+// TestEmailsLongValues: a value made of what the address finder reads can't
+// slow a scan or a copy.
+func TestEmailsLongValues(t *testing.T) {
+	const size = 1 << 17
+	for _, part := range []string{"sean.o'brien@mail.fixture.gr ", "a'", "&#39;a", "''a", "'", "a@b.gr'", ";", "&"} {
+		v := strings.Repeat(part, size/len(part)) + "b@mail.fixture.gr"
+		start := time.Now()
+		FindSpans(v, []SpanFinder{viewFinder(SpanEmail, findEmailSpans)})
+		if d := time.Since(start); d > 2*time.Second {
+			t.Errorf("%q, %d bytes: took %v", part, len(v), d)
+		}
 	}
 }
 

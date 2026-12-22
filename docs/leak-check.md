@@ -42,7 +42,7 @@ Run both steps from one machine if it can reach both databases, so the file neve
 | `--database` | | with `--dump`: the database of the dump to read, when the file holds several |
 | `--out` | required | the file to write. There's no way to send it to standard output, so it can't land in a CI log |
 | `--key-file` | `$PRODMASK_LEAK_KEY` | the file holding the key |
-| `--allow-email` | | keep staff addresses out: a domain with its subdomains, or an exact address. Can be given many times |
+| `--allow-email` | | keep staff addresses out: a domain with its subdomains, or an exact address. Can be given many times. Put an address with an apostrophe in double quotes, as in `"sean.o'brien@shop.example"`. An allowed address also keeps out a longer one that ends in it after its last apostrophe: `brien@shop.example` keeps that one out too |
 | `--preset` | `auto` | as in `scan` |
 | `--timeout` | `10s` | server-side limit for each statement. When it stops the list of tables and columns, as on a server that has only just started, prodmask reads it again, up to 6 times in all. Not allowed with `--dump` |
 | `--force` | | overwrite `--out` |
@@ -138,7 +138,7 @@ The same code reads both sides, so what a value yields on production it yields o
 
 | Kind | Where it's looked for | Compared as |
 |---|---|---|
-| Email address | any flagged column | lower case. Domains reserved for examples, such as `example.com` and `.test`, don't count |
+| Email address | any flagged column | lower case. An apostrophe before the `@` reads as `'` where it's written as `’`, `''`, `\'` or an HTML entity such as `&#039;`, but not as `%27`, `´`, `` ` `` or `‘`. Such an address counts as two values, the whole one and the part after its last apostrophe, since a quote can stand right before an address. Domains reserved for examples, such as `example.com` and `.test`, don't count |
 | Phone number | any flagged column when its layout says phone; any layout in a column flagged as phones | its digits, without a leading `00`. Under 8 digits, under 4 different digits, and runs such as `1234567890` don't count |
 | IBAN | any flagged column | upper case, no spaces |
 | National or tax ID | the whole value of a column flagged as that | upper case, without spaces, dots, dashes and slashes. At least 8 characters |

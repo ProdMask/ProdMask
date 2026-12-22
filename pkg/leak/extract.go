@@ -43,7 +43,7 @@ type Allowlist struct {
 func NewAllowlist(values []string) (*Allowlist, error) {
 	a := &Allowlist{addresses: map[string]bool{}}
 	for _, v := range values {
-		v = strings.ToLower(strings.TrimSpace(v))
+		v, _ = detect.EmailReadings(strings.ToLower(strings.TrimSpace(v)))
 		switch {
 		case strings.Contains(v, "@") && detect.IsEmail(v):
 			a.addresses[v] = true
@@ -181,13 +181,19 @@ func (e *extractor) values(v string, w *wants, emit func(model.LeakKind, string)
 		t := detect.NewTextView(v[sp.Start:sp.End]).Text
 		switch sp.Kind {
 		case detect.SpanEmail:
-			addr := strings.ToLower(t)
+			// Both readings count, and either allowed keeps both out: a word
+			// before an address, as in d'alice@… or u'jane@…', reads as part
+			// of it, and a file made before the whole was read holds the tail.
+			addr, tail := detect.EmailReadings(strings.ToLower(t))
 			switch {
 			case sp.Detail == "reserved":
-			case e.allow.has(addr):
+			case e.allow.has(addr) || tail != "" && e.allow.has(tail):
 				e.skipped++
 			default:
 				emit(model.LeakEmail, addr)
+				if tail != "" {
+					emit(model.LeakEmail, tail)
+				}
 			}
 		case detect.SpanPhone:
 			if d, ok := normPhone(t); ok {

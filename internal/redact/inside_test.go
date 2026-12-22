@@ -137,6 +137,14 @@ func TestKeyNames(t *testing.T) {
 	if s != Withheld {
 		holds(t, "GROUP_CONCAT", s, []string{login}, []string{"nickname,", ",wp_user_level"})
 	}
+	// An address that isn't all plain letters goes whole, and what's beside it shows.
+	for name, want := range map[string]string{"lockout_sean.o'zed": "[", "lockout_sean.o\u02bczed": "[", "lockout_sean.m\xc3\xbczed": "[",
+		"lockout_sean@fixture-mail.gr-m\xc3\xbczed": "[", "um_email_as_username_sean.o'zed": "um_email_as_username_["} {
+		out = newHarness(false, nil, usermeta()).run("SELECT GROUP_CONCAT(m.meta_key) AS k FROM wp_usermeta m", []string{"k TEXT"},
+			[]Value{text("nickname," + name + "@fixture-mail.gr,wp_user_level")})
+		s, _ = out.Rows[0][0].(string)
+		holds(t, name, s, []string{"sean", "zed", "fixture"}, []string{"nickname," + want + "email ", "],wp_user_level"})
+	}
 	out = newHarness(true, nil, usermeta()).run("SELECT m.meta_key FROM wp_usermeta m", []string{"m.meta_key VARCHAR"},
 		[]Value{text("um_email_as_username_" + login)})
 	if out.Rows[0][0] != "um_email_as_username_"+login {

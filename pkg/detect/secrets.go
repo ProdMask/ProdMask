@@ -621,14 +621,14 @@ func urlPasswordEnd(run string) int {
 	if first == end {
 		return max(end, 0)
 	}
-	emails := findEmailSpans(&TextView{Text: run})
+	emails := readEmails(run)
 	for i := len(emails) - 1; i >= 0; i-- {
 		e := emails[i]
-		if e.End < end || e.Start <= first || run[e.Start-1] == '@' {
+		if e.end < end || e.tail <= first || run[e.tail-1] == '@' {
 			break
 		}
-		_, delimiter := utf8.DecodeLastRuneInString(run[:e.Start])
-		end = e.Start - delimiter
+		_, delimiter := utf8.DecodeLastRuneInString(run[:e.tail])
+		end = e.tail - delimiter
 	}
 	return end
 }

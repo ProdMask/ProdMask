@@ -12,6 +12,8 @@ A live payment gateway on WooCommerce, or a live payment method on Magento, is f
 
 **A `scan --fail-on` gate that passed may now fail with status 1**, when the scan couldn't look: no table was listed, a read of a table failed, or a platform read failed that could hide a finding at or above `--fail-on`. A longer `--timeout` cures reads that time out. With `--dump`, a file that holds no tables of the database, or only views, fails too.
 
+An email address with an apostrophe before its `@`, such as `sean.o'brien@…`, is now read whole in text, whether the apostrophe is straight, curly, doubled, after a backslash or an HTML entity such as `&#039;`. `prodmask leak-check` compares both the whole address and, as before, the part after its last apostrophe: a hash file made by an earlier version still matches, and one leaked address counts as two values. `--allow-email` now keeps such an address out, so a gate that failed on a staff address may pass. `prodmask mcp` replaces the whole address. `prodmask scan`'s findings don't change.
+
 ## v0.18.2
 
 `prodmask scan` warns about a table whose columns the server doesn't list, such as one the login can't read, and `leak-check hash` leaves that table out as not read. So a `compare --fail-on` gate that passed may fail.
