@@ -51,6 +51,11 @@ type Leaf struct {
 	// "*", "[]" or "{}". For a key, it is the path of the object or array
 	// that holds it. Path is valid only during the call.
 	Path []string
+	// Full is Path without its cut at the eighth part, and Name the nearest
+	// key on it that names the leaf, past array elements and keys that are
+	// data, or "".
+	Full []string
+	Name string
 	// Key is a key's own text, for LeafKey: a JSON or PHP string key
 	// decoded, or a PHP integer key in decimal. Segment is what the key adds
 	// to the paths below it: the key, a template of it, "*" or "[]".
@@ -111,6 +116,10 @@ func (ed *editor) call(l Leaf) (string, bool) {
 	if ed.dry {
 		return "", false
 	}
+	if l.Full = l.Path; lastName(l.Full) >= 0 {
+		l.Name = l.Full[lastName(l.Full)]
+	}
+	l.Path = l.Path[:min(len(l.Path), maxPathParts)]
 	return ed.fn(l)
 }
 
@@ -398,7 +407,7 @@ func (p *jsonEditor) object(path []string, depth int) error {
 			return ErrNotStructured
 		}
 		p.i++
-		if err := p.value(extend(path, seg), depth+1); err != nil {
+		if err := p.value(append(path, seg), depth+1); err != nil {
 			return err
 		}
 		p.skipSpace()
@@ -429,7 +438,7 @@ func (p *jsonEditor) array(path []string, depth int) error {
 		return nil
 	}
 	for {
-		if err := p.value(extend(path, "[]"), depth+1); err != nil {
+		if err := p.value(append(path, "[]"), depth+1); err != nil {
 			return err
 		}
 		p.skipSpace()
@@ -1143,7 +1152,7 @@ func (p *phpEditor) members(path []string, depth, count int, array bool) error {
 		default:
 			return ErrNotStructured
 		}
-		if err := p.value(extend(path, seg), depth+1); err != nil {
+		if err := p.value(append(path, seg), depth+1); err != nil {
 			return err
 		}
 	}

@@ -26,7 +26,7 @@ const (
 		"recognised; anything it didn't recognise is shown as stored. For no real customer details, point the agent " +
 		"at a prodmask Pro copy."
 	standingCopy = "The _prodmask marker says this is a masked prodmask copy, and the person who set this up said so: " +
-		"values are shown as stored, except secrets."
+		"values are shown as stored, except those with the form of a secret, such as an API key or a password hash."
 )
 
 // notCaught is what the replacement doesn't catch.
@@ -34,18 +34,17 @@ var notCaught = []string{
 	"a column renamed to another column of the same table and type, such as last_name AS city",
 	"computed columns, judged by their label and values only, such as CONCAT(first_name, ' ', last_name) AS customer, and a column " +
 		"renamed in a subquery, a CTE or a UNION, under a table alias used twice or named like a keyword such as offset, " +
-		"or on MySQL in a GROUP BY … WITH ROLLUP",
+		"or on MySQL in a GROUP BY … WITH ROLLUP; what the scan flags inside JSON or serialized text stays replaced there",
 	"people named in free text",
 	"key/value keys that neither the sample nor the name rules flag",
-	"a view's columns whose names and values don't show what they hold",
+	"people's names used as keys, in a settings table or inside a JSON value",
+	"a view's columns whose names and values don't show what they hold, a key/value table read through a view included",
+	"JSON or serialized text in a binary column that a query turns into text, judged by the values of each result only",
 	"low-confidence findings, which aren't replaced",
 	"a value inside JSON or serialized text whose nearest key says nothing, though a key above it does: only the nearest key is read",
-	"keys inside JSON or serialized text that read as records about people, such as logins, at a level that only findings past " +
-		"the scan's first 25 for the column, or for the key in a key/value table, would show",
-	"keys that read as records about people in a column a query renames or computes, or reads through a view",
-	"in a key/value table, a value at a flagged path of its key other than the strongest finding's, unless its key's name or " +
-		"its text reads as personal data",
-	"numbers and dates made from a key/value table's values, judged by their label and values only, such as CAST(meta_value AS DATE) AS d",
+	"a value under a JSON key that the sample didn't have, once a statement parts it from that key, as config->'$.smtp.*' does",
+	"numbers and dates made from a key/value table's values or from a value inside JSON, judged by their label and values only, " +
+		"such as CAST(meta_value AS DATE) AS d",
 	"a table reloaded, or swapped for one with the same columns, after prodmask first sampled it: its columns keep that sample's " +
 		"verdict; and one swapped away and back while a statement runs",
 	"a value kept in a user variable and read back by a later statement",
@@ -237,7 +236,7 @@ func (s *Server) describeTable(c *connection, name string) (ToolResult, string) 
 		Relationships []relationship `json:"relationships,omitempty"`
 	}{Table: report.Clean(t.Name), Kind: kind(t), Comment: s.showText(c, t.Comment)}
 	for _, col := range t.Columns {
-		answer.Columns = append(answer.Columns, column{Name: report.Clean(col.Name), Type: report.Clean(col.ColumnType), Nullable: col.Nullable,
+		answer.Columns = append(answer.Columns, column{Name: report.Clean(col.Name), Type: s.showText(c, col.ColumnType), Nullable: col.Nullable,
 			Key: col.Key, Extra: report.Clean(col.Extra), Comment: s.showText(c, col.Comment), NameSays: nameSays(c, t, col)})
 	}
 	for _, ix := range t.Indexes {

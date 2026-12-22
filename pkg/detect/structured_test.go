@@ -117,3 +117,15 @@ func quoteJSON(s string) string {
 	r := strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\x00", `\u0000`)
 	return `"` + r.Replace(s) + `"`
 }
+
+// TestCutHere: a path of eight parts stands for what lies deeper too.
+func TestCutHere(t *testing.T) {
+	for path, want := range map[string]bool{
+		"a": false, "a.b.c.d.e.f.g": false, "a.b.c.d.e.f.g.h": true, "a[].b[].c[].d": false, "a[].b[].c[].d[]": true, "[][][][][][][][]": true,
+		"a.b.c.d.e.f.g{}": true, "a{}": false, "[].b.c.d.e.f.g.h": true, "": false,
+	} {
+		if got := CutHere(path); got != want {
+			t.Errorf("CutHere(%s) = %v", path, got)
+		}
+	}
+}

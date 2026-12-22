@@ -46,7 +46,7 @@ func runMCP(ctx context.Context, env *Env, args []string) int {
 	project := fs.String("project", "", "read the database settings from the app's config in this folder instead,\nfor a person at a terminal: the app's login can write, and an agent can read its config")
 	timeout := fs.Duration("timeout", 10*time.Second, "server-side time limit for each statement, at least 1s")
 	maxRows := fs.Int("max-rows", 100, "at most this many rows per statement, up to 1000")
-	copyFlag := fs.Bool("copy", false, "show a prodmask Pro copy's values as stored, except secrets, once its\n_prodmask marker checks out; refuse any other database")
+	copyFlag := fs.Bool("copy", false, "show a prodmask Pro copy's values as stored, except those with the form of a\nsecret, such as an API key, once its _prodmask marker checks out; refuse any\nother database")
 	allowWrite := fs.Bool("allow-write-login", false, "serve a login that can change the database or the server; the read-only\nchecks, the read-only session and the limits still hold")
 	check := fs.Bool("check", false, "connect, print what the login can do and the copy status, and exit:\n0 if it would serve, 3 if it would refuse, 1 on an error")
 	if ok, code := parseQuiet(env, "mcp", fs, mcpUsage, args); !ok {

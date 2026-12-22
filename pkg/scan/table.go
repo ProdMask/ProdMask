@@ -66,7 +66,8 @@ type TableVerdict struct {
 // prodmask mcp asks of a table a result column comes from. A key/value
 // table is read by sampling (SampleKeysOnly), with a key budget of its own.
 // A view, or another table that isn't data, is judged by its columns' names
-// and the presets' hints alone: sampling a view runs its query.
+// and the presets' hints alone: sampling a view runs its query. It gives
+// every flagged path inside the values, where a report lists 25 a column.
 func JudgeTable(ctx context.Context, sess *dbconn.Session, pr *preset.Result, t *model.Table, opts Options) TableVerdict {
 	if opts.MaxValueLen <= 0 {
 		opts.MaxValueLen = DefaultMaxValueLen
@@ -86,7 +87,7 @@ func JudgeTable(ctx context.Context, sess *dbconn.Session, pr *preset.Result, t 
 	}
 	ts := model.TableSummary{Name: t.Name, Kind: "table", RowsEstimate: t.RowsEstimate}
 	if !t.IsData() {
-		return TableVerdict{Findings: analyzeColumns(t, nil, pr, nil), Summary: ts}
+		return TableVerdict{Findings: analyzeColumns(t, nil, pr, nil, true), Summary: ts}
 	}
 	meta := KeyValueTable(t, pr)
 	if meta != nil {
@@ -103,6 +104,8 @@ func JudgeTable(ctx context.Context, sess *dbconn.Session, pr *preset.Result, t 
 		}
 	}
 	res := &model.Result{}
-	judgeTable(res, t, ts, meta, r.s, r.kv, r.rows, r.rowWarns, pr, scanLimits)
+	limits := scanLimits
+	limits.AllPaths = true
+	judgeTable(res, t, ts, meta, r.s, r.kv, r.rows, r.rowWarns, pr, limits)
 	return TableVerdict{Findings: res.Findings, Summary: res.Tables[0], SampleErr: r.sampleErr}
 }

@@ -28,10 +28,63 @@ func (al Aliases) Sources(name string) (from, ends map[string]bool) {
 	return from, ends
 }
 
+// Made is how a statement makes a result column, as Sources reads it. It's
+// here for prodmask mcp, and may change.
+type Made struct {
+	// From and Ends are what Sources gives.
+	From, Ends map[string]bool
+	// Worked holds the names among From that stand in an expression, as
+	// config does in MAX(config) and not in config AS c, and "*" where any
+	// may. Direct are those of them whose whole value the column may hold: no
+	// JSON path follows them there, as one does in config->'$.theme' and
+	// JSON_VALUE(config, '$.theme'), or another item hands them on as they are.
+	Worked, Direct map[string]bool
+	// Texts are the texts in quotes among what the column is made from.
+	Texts []Text
+	// Calls are the functions called there, in upper case, and "->" for that
+	// operator and ->>. A SUBSTRING from the first letter counts as LEFT, and
+	// a TRIM of given letters as SUBSTRING. A stored function has a dot before
+	// its name.
+	Calls map[string]bool
+	// Handed are the names that an item hands on as they are, such as a later
+	// branch's in a UNION, and "*" where any may be.
+	Handed map[string]bool
+}
+
+// Text is a text in quotes that a column is made from, such as the JSON path
+// in config->>'$.theme'. For a JSON_TABLE's column, its path goes on from
+// those that lead to its rows. A path that isn't written out, as in
+// JSON_VALUE(config, p.path), counts as $**, which leads anywhere.
+type Text struct {
+	Text string
+	// Column is the column, lower-cased, whose value a JSON path starts from:
+	// the name right before it, unless the statement may give that name to
+	// another column. "" is for any other text, and for a path that may start
+	// from a part of a column's value.
+	Column string
+	// Named reports a path inside the parentheses of JSON_KEYS, which gives
+	// only the names of the keys where it leads.
+	Named bool
+}
+
+// Made gives how the statement makes a result column: Sources, with which
+// of the names stand in an expression, and the texts beside them.
+func (al Aliases) Made(name string) Made {
+	var m Made
+	m.From, m.Ends, _ = al.made(name, &m)
+	return m
+}
+
 // sources is Sources, with the steps it took.
 func (al Aliases) sources(name string) (from, ends map[string]bool, steps int) {
+	return al.made(name, &Made{})
+}
+
+func (al Aliases) made(name string, m *Made) (from, ends map[string]bool, steps int) {
+	m.Worked, m.Direct, m.Calls, m.Handed = map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{}
 	c := al.cols
 	if c == nil || c.any || len(name) >= longName {
+		m.Worked["*"], m.Direct["*"] = true, true
 		return map[string]bool{"*": true}, nil, 0
 	}
 	// The driver gives a table's alias, a dot and a label as one string, as
@@ -44,12 +97,37 @@ func (al Aliases) sources(name string) (from, ends map[string]bool, steps int) {
 	// The names in its text count too: a label, even a constant's, can't
 	// vouch for an expression of the same text.
 	toks, _ := statementTokens(name)
-	for k := range toks {
+	var use [direct + 1][]string
+	label := len(c.labels[foldName(name)])+len(c.labels[foldName(own)]) > 0
+	for k, t := range toks {
 		names = append(names, tokenNames(toks, k)...)
+		if len(toks) > 1 && !(len(toks) == 3 && toks[1].is('.')) {
+			u := usedAs(toks, k)
+			use[u] = append(use[u], tokenNames(toks, k)...)
+		}
+		if label { // what has it says the rest, and more exactly
+			continue
+		}
+		if isString(t) {
+			m.Texts = append(m.Texts, Text{Text: t.raw + t.value, Column: c.startsFrom(toks, k)})
+		}
+		if f := called(toks, k); f != "" {
+			m.Calls[f] = true
+		}
 	}
-	from, ends, steps = c.follow(names)
-	if len(c.defined[foldName(name)])+len(c.defined[foldName(own)]) == 0 {
+	use[passed] = names
+	from, ends, steps = c.follow(use, m)
+	defined := len(c.defined[foldName(name)])+len(c.defined[foldName(own)]) > 0
+	if !defined {
 		ends[strings.ToLower(own)] = true
+	}
+	if !defined || c.star { // it may be a table's own column
+		m.Handed[strings.ToLower(own)], m.Handed[foldName(own)] = true, true
+	}
+	for name := range m.Worked {
+		if m.Handed[name] || m.Handed["*"] {
+			m.Direct[name] = true
+		}
 	}
 	return from, ends, steps
 }
@@ -66,7 +144,7 @@ func (al Aliases) Renames(label string) map[string]bool {
 		if item := al.cols.nodes[n]; item.item {
 			for _, token := range al.cols.names[item.start:item.end] {
 				for _, name := range token {
-					names[name] = true
+					names[name], names[foldName(name)] = true, true
 				}
 			}
 		}
@@ -94,11 +172,15 @@ type columns struct {
 	// marks the tokens that name a column no node defines.
 	defined map[string][]int32
 	ends    []bool
+	handed  []bool   // marks the tokens of an item that only hands a column on
+	named   []bool   // marks the label of an item that an expression makes
+	inKeys  []bool   // marks the tokens inside a JSON_KEYS
 	marker  []colRef // what every column may be made from: see scan
 	any     bool     // every column may be made from any: see Sources
-	// recursive marks a WITH RECURSIVE.
-	recursive bool
-	steps     int // taken to build it
+	// recursive marks a WITH RECURSIVE, unions a set operator, and star a * or
+	// a TABLE that hands on every column.
+	recursive, unions, star bool
+	steps                   int // taken to build it
 }
 
 // colNode is a run of the statement's tokens: the statement itself, a pair
@@ -114,6 +196,7 @@ type colNode struct {
 	later         bool  // a later branch
 	hasList       bool  // a list stands in it, at any depth
 	json          int32 // the JSON_TABLE that holds a COLUMNS list
+	path          int32 // the path before a COLUMNS list, or before the one that holds that
 	cte           bool  // a CTE's body that a column list names
 }
 
@@ -121,12 +204,52 @@ type colNode struct {
 type colRef struct {
 	kind colRefKind
 	node int32
+	use  colUse
+}
+
+// colUse is how what a label leads to is used on the way to the result.
+type colUse uint8
+
+const (
+	passed colUse = iota // handed on as it is
+	byPath               // read in an expression, through a JSON path
+	direct               // read in an expression
+)
+
+// readsPath are the functions whose second argument is a JSON path to what
+// they give, or to what they say something of.
+var readsPath = wordSet(`JSON_EXTRACT JSON_VALUE JSON_QUERY JSON_TABLE JSON_KEYS JSON_LENGTH JSON_EXISTS`)
+
+// usedAs is how the column that token k names is used where an expression
+// reads it.
+func usedAs(toks []stmtToken, k int) colUse {
+	at := func(i int) stmtToken { return tokenAt(toks, k+i) }
+	path := func(i int) bool {
+		return isString(at(i)) && strings.HasPrefix(strings.TrimSpace(at(i).raw+at(i).value), "$")
+	}
+	switch {
+	case at(1).is('-') && at(2).is('>') && (path(3) || at(3).is('>') && path(4)), // config->'$.a', config->>'$.a'
+		at(1).is(',') && path(2) && readByPath(toks, k): // JSON_VALUE(config, '$.a')
+		return byPath
+	}
+	return direct
+}
+
+// readByPath reports whether the column that token k names is the first
+// argument of a function in readsPath.
+func readByPath(toks []stmtToken, k int) bool {
+	for tokenAt(toks, k-1).is('.') && isName(tokenAt(toks, k-2)) {
+		k -= 2
+	}
+	f := tokenAt(toks, k-2)
+	return tokenAt(toks, k-1).is('(') && isName(f) && readsPath[f.text]
 }
 
 type colRefKind uint8
 
 const (
 	refNames    colRefKind = iota // the names in a node
+	refTexts                      // the texts in a JSON_TABLE's column, or before a COLUMNS list
 	refBranches                   // the names in the lists of a branch and those after it, at any depth
 	refAfter                      // the branches after the one a node is or stands in, at each level
 )
@@ -148,11 +271,13 @@ var minusBefore = wordSet(`SELECT VALUES TABLE WITH ALL DISTINCT`)
 func newColumns(query string, toks []stmtToken, al Aliases, quals map[int]bool) *columns {
 	c := &columns{query: query, toks: toks, names: make([][]string, len(toks)), opens: make([]int32, len(toks)),
 		nodes:  []colNode{{end: len(toks), parent: -1}},
-		labels: map[string][]colRef{}, defined: map[string][]int32{}, ends: make([]bool, len(toks))}
+		labels: map[string][]colRef{}, defined: map[string][]int32{}, ends: make([]bool, len(toks)),
+		handed: make([]bool, len(toks)), named: make([]bool, len(toks)), inKeys: inKeys(toks)}
 	open := []int32{0}
 	for k, t := range toks {
 		c.steps++
 		c.names[k] = tokenNames(toks, k)
+		c.star = c.star || slices.Contains(c.names[k], "*")
 		switch table := strings.ToLower(c.at(k - 2).raw); {
 		case t.is('('):
 			c.opens[k] = c.node(colNode{start: k + 1, end: len(toks)})
@@ -174,6 +299,7 @@ func newColumns(query string, toks []stmtToken, al Aliases, quals map[int]bool) 
 	for g := range len(c.nodes) {
 		c.scan(int32(g))
 	}
+	c.unions = slices.ContainsFunc(c.nodes, func(n colNode) bool { return n.later })
 	// What defines a column stands outside its use: UPPER(x.v) AS v says
 	// nothing of x.v. A recursive CTE's later branches stand outside its first,
 	// whose columns they read.
@@ -187,6 +313,26 @@ func newColumns(query string, toks []stmtToken, al Aliases, quals map[int]bool) 
 		})
 	}
 	return c
+}
+
+// inKeys marks the tokens inside the parentheses of a JSON_KEYS.
+func inKeys(toks []stmtToken) []bool {
+	in := make([]bool, len(toks))
+	depth, from := 0, 0 // from is the depth inside the outermost one, or 0
+	for k, t := range toks {
+		in[k] = from > 0
+		switch {
+		case t.is('('):
+			if depth++; from == 0 && k > 0 && called(toks, k-1) == "JSON_KEYS" {
+				from = depth
+			}
+		case t.is(')'):
+			if depth--; depth < from {
+				from = 0
+			}
+		}
+	}
+	return in
 }
 
 // isValue reports a bare word that's a value: a whole number, NULL and so
@@ -270,11 +416,11 @@ func (c *columns) scan(g int32) {
 				item++
 			}
 			if t.word("VALUES") {
-				c.marker = append(c.marker, colRef{refNames, list}, colRef{refAfter, branch})
+				c.marker = append(c.marker, colRef{kind: refNames, node: list}, colRef{kind: refAfter, node: branch})
 			}
 		case isTable(c.toks, k):
 			c.addList(branch, k, k+1)
-			c.marker = append(c.marker, colRef{refAfter, branch})
+			c.marker = append(c.marker, colRef{kind: refAfter, node: branch})
 		case c.isSetOp(k):
 			next := c.node(colNode{start: k, parent: c.nodes[g].parent, later: true})
 			c.nodes[branch].next = next
@@ -337,9 +483,10 @@ func (c *columns) addItem(branch int32, start, end int) {
 	item := c.node(colNode{start: start, end: end, item: true})
 	passed := c.passedOn(start, end)
 	label := func(label string) {
-		c.record(label, item, passed == "" || foldName(label) != foldName(passed), colRef{refAfter, branch})
+		c.record(label, item, passed == "" || foldName(label) != foldName(passed), colRef{kind: refAfter, node: branch})
 	}
 	labelled := !operator && (isName(last) || last.str)
+	c.named[end-1] = passed == "" && labelled && (before.word("AS") || before.is(')') || before.word("END"))
 	if labelled {
 		label(last.raw + last.value)
 		side := end - 1 // where the strings that end the item start
@@ -359,7 +506,7 @@ func (c *columns) addItem(branch int32, start, end int) {
 	// servers name (a), +a and {fn a} as they name a, and a *'s columns by
 	// their own names.
 	if !labelled {
-		c.marker = append(c.marker, colRef{refAfter, branch})
+		c.marker = append(c.marker, colRef{kind: refAfter, node: branch})
 	}
 }
 
@@ -389,6 +536,9 @@ func (c *columns) passedOn(start, end int) string {
 		return ""
 	}
 	c.ends[k] = c.ends[k] || k == start && !(end-k == 2 && next.str)
+	for i := start; i < end; i++ {
+		c.handed[i] = true
+	}
 	return c.toks[k].raw
 }
 
@@ -397,7 +547,7 @@ func (c *columns) passedOn(start, end int) string {
 func (c *columns) record(label string, node int32, defines bool, refs ...colRef) {
 	for _, form := range labelForms(label) {
 		key := foldName(form)
-		c.labels[key] = append(append(c.labels[key], colRef{refNames, node}), refs...)
+		c.labels[key] = append(append(c.labels[key], colRef{kind: refNames, node: node}), refs...)
 		if defines {
 			c.defined[key] = append(c.defined[key], node)
 		}
@@ -440,6 +590,9 @@ func (c *columns) columnLists(k int, g, in int32) {
 		c.nodes[in].json = in
 	case prev.word("COLUMNS"): // a JSON_TABLE's, or one after NESTED in it
 		c.nodes[in].json = c.nodes[g].json
+		if c.nodes[in].json > 0 && isString(c.at(k-2)) { // '$.items[*]' COLUMNS (…)
+			c.nodes[in].path = c.node(colNode{start: k - 2, end: k - 1, path: c.nodes[g].path})
+		}
 		c.recordEntries(in, c.nodes[g].json)
 	case prev.word("VALUES"):
 		c.recordEntries(in, in) // MariaDB names the columns after the first row
@@ -468,7 +621,11 @@ func (c *columns) recordEntries(list, body int32) {
 			continue
 		}
 		if t, prev := c.toks[k], c.at(k-1); (prev.is('(') || prev.is(',')) && (isName(t) || t.str) {
-			c.record(t.raw+t.value, body, true)
+			var refs []colRef
+			if c.nodes[list].json > 0 {
+				refs = []colRef{{kind: refTexts, node: c.node(colNode{start: k, end: c.nodes[list].end, path: c.nodes[list].path})}}
+			}
+			c.record(t.raw+t.value, body, true, refs...)
 		}
 	}
 }
@@ -477,23 +634,44 @@ func (c *columns) recordEntries(list, body int32) {
 // they lead to and the marker, reading each part of the statement once, and
 // the ends among them. It also returns the steps it took: the parts, and the
 // tokens in them.
-func (c *columns) follow(names []string) (from, ends map[string]bool, steps int) {
+func (c *columns) follow(names [direct + 1][]string, m *Made) (from, ends map[string]bool, steps int) {
 	from, ends = map[string]bool{}, map[string]bool{}
 	refs := slices.Clone(c.marker)
-	add := func(names []string) {
+	// A name counts once for each use. One read whole by an expression covers
+	// the others. One read by a path doesn't cover one that's handed on, whose
+	// whole value the column may hold.
+	handed := map[string]bool{}
+	covered := func(name string, use colUse) bool {
+		return m.Direct[name] || use == byPath && m.Worked[name] || use == passed && handed[name]
+	}
+	add := func(names []string, use colUse) {
 		for _, name := range names {
-			if from[name] {
+			if covered(name, use) {
 				continue
 			}
 			for _, s := range []string{name, foldName(name)} {
-				if !from[s] {
-					from[s] = true
-					refs = append(refs, c.labels[s]...)
+				if covered(s, use) {
+					continue
+				}
+				from[s] = true
+				if use == passed {
+					handed[s] = true
+				} else {
+					m.Worked[s] = true
+				}
+				if use == direct {
+					m.Direct[s] = true
+				}
+				for _, r := range c.labels[s] {
+					r.use = use
+					refs = append(refs, r)
 				}
 			}
 		}
 	}
-	add(names)
+	for use, names := range names {
+		add(names, colUse(use))
+	}
 	for seen := map[colRef]bool{}; len(refs) > 0; steps++ {
 		r := refs[len(refs)-1]
 		refs = refs[:len(refs)-1]
@@ -506,37 +684,167 @@ func (c *columns) follow(names []string) (from, ends map[string]bool, steps int)
 		case refNames:
 			for k := n.start; k < n.end; k++ {
 				steps++
+				if f := called(c.toks, k); f != "" {
+					m.Calls[c.callOf(f, c.opened(k+1))] = true
+				}
 				if in := c.opens[k]; in > 0 {
-					refs = append(refs, colRef{refNames, in})
+					if c.unwrittenPath(k, in) {
+						m.Texts = append(m.Texts, Text{Text: "$**", Named: c.inKeys[k]})
+					}
+					if c.nodes[in].path == 0 { // a COLUMNS list reads no column: its own refTexts give what it says
+						refs = append(refs, colRef{refNames, in, direct})
+					}
 					k = c.nodes[in].end
 					continue
 				}
-				add(c.names[k])
+				use := r.use
+				switch {
+				case c.named[k]:
+				case !c.handed[k] && !c.toks[k].is('*'):
+					use = usedAs(c.toks, k)
+				case use == passed:
+					for _, name := range c.names[k] {
+						m.Handed[name], m.Handed[foldName(name)] = true, true
+					}
+				}
+				add(c.names[k], use)
+				// The path before a COLUMNS list is part of its columns' own.
+				if t := c.toks[k]; isString(t) && c.nodes[c.opened(k+2)].path == 0 {
+					m.Texts = append(m.Texts, Text{t.raw + t.value, c.startsFrom(c.toks, k), c.inKeys[k]})
+				}
 				if c.ends[k] {
 					ends[strings.ToLower(c.toks[k].raw)] = true
 				}
 			}
 			continue
+		case refTexts:
+			path, from := "", ""
+			for k := n.start; k < n.end && !c.toks[k].is(','); k++ {
+				steps++
+				if in := c.opens[k]; in > 0 {
+					k = c.nodes[in].end
+				} else if t := c.toks[k]; isString(t) {
+					if text := t.raw + t.value; path == "" {
+						path = text
+					} else {
+						m.Texts = append(m.Texts, Text{Text: text})
+					}
+				}
+			}
+			// The path from the JSON_TABLE's value to the column's.
+			for up := n.path; up > 0; up = c.nodes[up].path {
+				steps++
+				k := c.nodes[up].start
+				path = c.toks[k].raw + c.toks[k].value + strings.TrimPrefix(strings.TrimSpace(path), "$")
+				from = c.startsFrom(c.toks, k)
+			}
+			m.Texts = append(m.Texts, Text{Text: path, Column: from})
+			continue
 		case refBranches:
 			for _, list := range n.lists {
-				refs = append(refs, colRef{refNames, list})
+				refs = append(refs, colRef{refNames, list, r.use})
 			}
 			for _, g := range n.groups {
-				refs = append(refs, colRef{refBranches, g})
+				refs = append(refs, colRef{refBranches, g, r.use})
 			}
 			if n.later && !n.hasList {
-				add([]string{"*"})
+				add([]string{"*"}, r.use)
 			}
 		case refAfter:
 			if n.parent >= 0 {
-				refs = append(refs, colRef{refAfter, n.parent})
+				refs = append(refs, colRef{refAfter, n.parent, r.use})
 			}
 		}
 		if n.next > 0 {
-			refs = append(refs, colRef{refBranches, n.next})
+			refs = append(refs, colRef{refBranches, n.next, r.use})
 		}
 	}
 	return from, ends, steps
+}
+
+// unwrittenPath reports whether the '(' at token k, which opens a node, calls
+// one of them with a path that isn't a text in quotes.
+func (c *columns) unwrittenPath(k int, node int32) bool {
+	if f := c.at(k - 1); !isName(f) || !readsPath[f.text] {
+		return false
+	}
+	for i := k + 1; i < c.nodes[node].end; i++ {
+		if in := c.opens[i]; in > 0 {
+			i = c.nodes[in].end
+		} else if c.toks[i].is(',') && !(isString(c.at(i+1)) && (c.at(i+2).is(',') || i+2 >= c.nodes[node].end || c.at(i+2).kind == tokWord)) {
+			return true
+		}
+	}
+	return false
+}
+
+// startsFrom is the Column of the text at token k.
+func (c *columns) startsFrom(toks []stmtToken, k int) string {
+	at := func(i int) stmtToken { return tokenAt(toks, i) }
+	switch k--; {
+	case at(k).is('>'): // config->'$.a', config->>'$.a'
+		for k--; at(k).is('>'); k-- {
+		}
+		if !at(k).is('-') {
+			return ""
+		}
+	case at(k).is(','): // JSON_EXTRACT(config, '$.a', '$.b')
+		for isString(at(k-1)) && at(k-2).is(',') {
+			k -= 2
+		}
+		if !readByPath(toks, k-1) {
+			return ""
+		}
+	default:
+		return ""
+	}
+	name := at(k - 1)
+	key := foldName(name.raw)
+	if !isColumn(name) || len(c.defined[key]) > 0 || c.unions && len(c.labels[key]) > 0 {
+		return ""
+	}
+	return strings.ToLower(name.raw)
+}
+
+// called is the function or the operator that token k stands for, as Calls
+// has it, or "".
+func called(toks []stmtToken, k int) string {
+	switch t, next := toks[k], tokenAt(toks, k+1); {
+	case next.is('(') && isName(t) && !(t.kind == tokWord && parenKeywords[t.text]):
+		if tokenAt(toks, k-1).is('.') {
+			return "." + strings.ToUpper(t.raw)
+		}
+		return strings.ToUpper(t.raw)
+	case t.is('-') && next.is('>'):
+		return "->"
+	}
+	return ""
+}
+
+// callOf tells a function's forms apart by its arguments, in a node: see
+// Calls.
+func (c *columns) callOf(f string, node int32) string {
+	switch f {
+	case "SUBSTRING", "SUBSTR", "MID", "TRIM":
+	default:
+		return f
+	}
+	for k, end := c.nodes[node].start, c.nodes[node].end; k < end; k++ {
+		if in := c.opens[k]; in > 0 {
+			k = c.nodes[in].end
+			continue
+		}
+		switch t, from := c.toks[k], c.at(k+1); {
+		case f == "TRIM" && t.word("FROM"):
+			return "SUBSTRING"
+		case f != "TRIM" && (t.is(',') || t.word("FROM")):
+			if after := c.at(k + 2); from.word("1") && (k+2 >= end || after.is(',') || after.word("FOR")) {
+				return "LEFT"
+			}
+			return f
+		}
+	}
+	return f
 }
 
 // foldName is the form in which labels and names compare: without what

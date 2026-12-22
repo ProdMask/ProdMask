@@ -234,8 +234,8 @@ func TestStructured(t *testing.T) {
 	if strings.Contains(v(3), secret) || !strings.Contains(v(3), "[secret ") {
 		t.Errorf("a secret in a leaf: %s", v(3))
 	}
-	if v(4) != Withheld {
-		t.Errorf("a flagged number the editor can't write a token into: %s", v(4))
+	if strings.Contains(v(4), "12.5") || !strings.HasPrefix(v(4), `{"total":[card_meta `) {
+		t.Errorf("a flagged number: %s", v(4))
 	}
 }
 
@@ -309,10 +309,10 @@ func TestTokens(t *testing.T) {
 }
 
 func TestWithheld(t *testing.T) {
-	h := newHarness(false, []model.Finding{{Table: "logs", Column: "line", Path: "total", Category: model.CatCardMeta,
-		Severity: model.SeverityLow, Confidence: model.ConfidenceMedium, Matched: 5}}, table("logs", "id int", "line varchar"))
+	h := newHarness(false, nil, table("logs", "id int", "line varchar"))
+	deep := strings.Repeat("[", 600) + strings.Repeat("]", 600)
 	out := h.run("SELECT l.line FROM logs l", []string{"l.line VARCHAR"},
-		[]Value{{Withheld: 2 << 20}}, []Value{{Bytes: []byte{0xff, 0xfe, 'a'}}}, []Value{text(`{"total":12.5}`)}, []Value{{Null: true}})
+		[]Value{{Withheld: 2 << 20}}, []Value{{Bytes: []byte{0xff, 0xfe, 'a'}}}, []Value{text(deep)}, []Value{{Null: true}})
 	for i := range 3 {
 		if out.Rows[i][0] != Withheld {
 			t.Errorf("row %d: %v", i, out.Rows[i][0])
@@ -424,8 +424,8 @@ func TestReviewCases(t *testing.T) {
 	}
 	out := h.run("SELECT o.attrs FROM orders o", []string{"o.attrs LONGTEXT"},
 		[]Value{text(`{"phone":4915123456789}`)}, []Value{text(`{"first_name":["Ada","Bo"],"total":"12.50"}`)})
-	if out.Rows[0][0] != Withheld {
-		t.Errorf("a number under phone: %v", out.Rows[0][0])
+	if s, _ := out.Rows[0][0].(string); strings.Contains(s, "4915123456789") || !strings.HasPrefix(s, `{"phone":[phone `) {
+		t.Errorf("a number under phone: %s", s)
 	}
 	if s, _ := out.Rows[1][0].(string); strings.Contains(s, "Ada") || strings.Contains(s, "Bo\"") || !strings.Contains(s, "12.50") {
 		t.Errorf("array elements under first_name: %s", s)
@@ -517,8 +517,8 @@ func TestMetadataBackstop(t *testing.T) {
 // mcp returns shows them as tokens, unique in their map, and their leaves are
 // replaced through the shown paths. Labels, the keys a label holds, and PHP
 // integer keys keep their names, keys elsewhere show as stored, a number at a
-// path a finding stands for withholds the whole value, and a Pro copy's reply
-// changes nothing.
+// path a finding stands for shows as a token, and a Pro copy's reply changes
+// nothing.
 func TestRedactHiddenPaths(t *testing.T) {
 	at := func(table, key, path string, c model.Category, sev model.Severity) model.Finding {
 		column := "doc"
@@ -629,36 +629,34 @@ func TestRedactHiddenPaths(t *testing.T) {
 		check(t, doc(h, v), append([]string{"iphone", "laptop"}, pairWords...), []string{`"billing":{"acme":{"email":"[email `})
 	})
 
-	// A token can't go into a number, so a number at a path a finding stands
-	// for withholds the whole value, as at a flagged raw path. Through a
-	// hidden key the mcp can't tell a key the scan sampled from one it
-	// didn't, so that holds for every key at the level. A key/value row is
-	// read at the path of its key's strongest finding only, where the
-	// option's number sits.
+	// A number at a path a finding stands for is a token, as at a flagged raw
+	// path. Through a hidden key the mcp can't tell a key the scan sampled
+	// from one it didn't, so that holds for every key at the level.
 	field := func(name, login string) string { return `{"` + name + `":"` + login + `@fixture-mail.gr"}` }
+	bare := regexp.MustCompile(`:\[[a-z]+ [0-9a-f]{12}\][,}]`)
 	for _, c := range []struct {
-		name  string
-		found []model.Finding
-		v     string
+		name, number string
+		found        []model.Finding
+		v            string
 	}{
-		{"a number at a sampled key", []model.Finding{at("docs", "", "(key hidden).contact", model.CatEmail, model.SeverityMedium)},
+		{"a number at a sampled key", "302105550143", []model.Finding{at("docs", "", "(key hidden).contact", model.CatEmail, model.SeverityMedium)},
 			`{"jsmith":{"contact":302105550143},"adoe":` + field("contact", "adoe") + `}`},
-		{"a number beside the scalars", []model.Finding{
+		{"a number beside the scalars", `"version":2`, []model.Finding{
 			at("docs", "", "(key hidden)", model.CatEmail, model.SeverityMedium),
 			at("docs", "", "(key hidden).email", model.CatEmail, model.SeverityHigh),
 		}, `{"jsmith":"jsmith@fixture-mail.gr","adoe":` + email("adoe") + `,"bob":` + email("bob") + `,"version":2}`},
-		{"a number under a sibling", []model.Finding{at("docs", "", "(key hidden).ref", model.CatEmail, model.SeverityHigh)},
+		{"a number under a sibling", `"ref":5`, []model.Finding{at("docs", "", "(key hidden).ref", model.CatEmail, model.SeverityHigh)},
 			`{"jsmith":` + field("ref", "jsmith") + `,"adoe":` + field("ref", "adoe") + `,"counter":{"ref":5}}`},
-		{"a number where a phone can be", []model.Finding{
+		{"a number where a phone can be", "302105550143", []model.Finding{
 			at("docs", "", "(key hidden)", model.CatPhone, model.SeverityMedium),
 			at("docs", "", "(key hidden).phone", model.CatPhone, model.SeverityHigh),
 		}, `{"jsmith":302105550143,"adoe":{"phone":"+30 210 555 0143"},"bob":{"phone":"+30 210 555 0144"}}`},
-		{"a number at a raw path", []model.Finding{at("docs", "", "jsmith.contact", model.CatEmail, model.SeverityMedium)},
+		{"a number at a raw path", "302105550143", []model.Finding{at("docs", "", "jsmith.contact", model.CatEmail, model.SeverityMedium)},
 			`{"jsmith":{"contact":302105550143}}`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			if s := doc(newHarness(false, c.found, docs()), c.v); s != Withheld {
-				t.Errorf("the number shows in %s", s)
+			if s := doc(newHarness(false, c.found, docs()), c.v); strings.Contains(s, c.number) || !bare.MatchString(s) {
+				t.Errorf("the number %s shows in %s", c.number, s)
 			}
 		})
 	}
@@ -669,7 +667,7 @@ func TestRedactHiddenPaths(t *testing.T) {
 			at("app_meta", "contacts", "(key hidden).email", model.CatEmail, model.SeverityHigh),
 		}, meta())
 		v := `{"jsmith":302105550143,"cara":"cara@fixture-mail.gr","adoe":` + email("adoe") + `,"bob":` + email("bob") + `}`
-		if s := option(h, "contacts", v); s != Withheld {
+		if s := option(h, "contacts", v); strings.Contains(s, "302105550143") || !bare.MatchString(s) {
 			t.Errorf("the number shows in %s", s)
 		}
 	})

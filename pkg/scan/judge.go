@@ -13,12 +13,15 @@ import (
 )
 
 // keyLimits are the limits on a key/value table's reads that the skipped-keys
-// warning quotes.
+// warning quotes, and whether those on a report's paths hold.
 type keyLimits struct {
 	TableKeys  int
 	TableBytes int64
 	ScanKeys   int
 	ScanBytes  int64
+	// AllPaths asks for a finding on every flagged path inside the values, not
+	// only the first a report lists (detect.Subject).
+	AllPaths bool
 }
 
 // scanLimits are the limits a scan reads key/value tables under.
@@ -68,6 +71,7 @@ func judgeTable(res *model.Result, t *model.Table, ts model.TableSummary, meta *
 	var findings []model.Finding
 	if kv != nil {
 		var hidden int
+		kv.allPaths = lim.AllPaths
 		findings, hidden = analyzeKV(t, s, meta, kv)
 		ts.Keys = len(kv.keys)
 		if n, named := skippedSummary(t, meta, kv); n > 0 {
@@ -89,13 +93,13 @@ func judgeTable(res *model.Result, t *model.Table, ts model.TableSummary, meta *
 				"may hold personal data; the starter config has no rules for them", hidden, t.Name))
 		}
 	}
-	findings = append(findings, analyzeColumns(t, s, pr, meta)...)
+	findings = append(findings, analyzeColumns(t, s, pr, meta, lim.AllPaths)...)
 	if keyNames != nil && !slices.ContainsFunc(findings, func(f model.Finding) bool {
 		return f.Column == keyNames.Column && f.Confidence > model.ConfidenceLow
 	}) {
 		findings = append(findings, *keyNames)
 	}
-	findings = append(findings, judgeRowSubjects(t, rows)...)
+	findings = append(findings, judgeRowSubjects(t, rows, lim.AllPaths)...)
 	res.Warnings = append(res.Warnings, rowWarns...)
 	hashUnique(t, findings)
 	fitFakes(t, findings)
@@ -149,7 +153,7 @@ func readRowSubjects(ctx context.Context, sm *sample.Sampler, t *model.Table, pr
 }
 
 // judgeRowSubjects judges what the row subjects read.
-func judgeRowSubjects(t *model.Table, rows []rowRead) []model.Finding {
+func judgeRowSubjects(t *model.Table, rows []rowRead, allPaths bool) []model.Finding {
 	var out []model.Finding
 	words := detect.Tokens(t.Name)
 	for _, r := range rows {
@@ -159,7 +163,7 @@ func judgeRowSubjects(t *model.Table, rows []rowRead) []model.Finding {
 			p.Add(v)
 		}
 		sub := detect.Subject{Table: t.Name, Column: c.Name, Name: c.Name, DataType: c.DataType, Context: words,
-			Hint: r.Subject.Hint, Sampled: true, Where: r.Subject.Where}
+			Hint: r.Subject.Hint, Sampled: true, Where: r.Subject.Where, AllPaths: allPaths}
 		out = append(out, detect.Analyze(sub, p)...)
 	}
 	return out

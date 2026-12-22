@@ -48,6 +48,9 @@ type Subject struct {
 	// Labels marks a key of a translation table: it names a UI string, not
 	// a field, so only its values are judged.
 	Labels bool
+	// AllPaths asks for a finding on every flagged path inside the values, not
+	// only the first maxPathFindings that a report lists.
+	AllPaths bool
 }
 
 // maxPathFindings caps the findings reported for paths inside one column.
@@ -86,6 +89,9 @@ func Analyze(sub Subject, p *Profile) []model.Finding {
 	out := judge(base, nm, source, tokens, p, st, hint)
 	if p != nil && len(p.Paths) > 0 {
 		paths := judgePaths(base, sub.Context, Tokens(sub.Name), p)
+		if len(paths) > maxPathFindings && !sub.AllPaths {
+			paths = paths[:maxPathFindings]
+		}
 		// When the values are mostly JSON or serialized data, the paths
 		// say more than the column name; keep only what a preset knows.
 		if len(paths) > 0 && hint == nil && p.Structured*2 >= p.NonEmpty {
@@ -738,14 +744,11 @@ func modeSummary(c *SecretCount) string {
 // (ctx), the words of the column or key holding it (field), and the keys
 // above it, so updraft_ftp's settings.*.pass sees ftp. Keys that read as
 // records about people then show as HiddenKey, their findings merged one
-// per shown path and kind of data, before the cap.
+// per shown path and kind of data.
 func judgePaths(base model.Finding, ctx, field []string, p *Profile) []model.Finding {
 	out := pathFindings(base, ctx, field, p)
 	out = showHidden(out, p)
 	SortFindings(out)
-	if len(out) > maxPathFindings {
-		out = out[:maxPathFindings]
-	}
 	return out
 }
 

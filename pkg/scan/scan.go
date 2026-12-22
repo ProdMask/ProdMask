@@ -277,7 +277,7 @@ func weakenDeviceReferences(res *model.Result, schema *model.Schema) {
 	}
 }
 
-func analyzeColumns(t *model.Table, s *sample.Sample, pr *preset.Result, meta *preset.MetaTable) []model.Finding {
+func analyzeColumns(t *model.Table, s *sample.Sample, pr *preset.Result, meta *preset.MetaTable, allPaths bool) []model.Finding {
 	words := detect.Tokens(t.Name)
 	pk := t.SinglePK()
 	var out []model.Finding
@@ -290,7 +290,7 @@ func analyzeColumns(t *model.Table, s *sample.Sample, pr *preset.Result, meta *p
 		}
 		sub := detect.Subject{
 			Table: t.Name, Column: c.Name, Name: c.Name, DataType: c.DataType, Context: words,
-			Hint: pr.ColumnHint(t.Name, c.Name),
+			Hint: pr.ColumnHint(t.Name, c.Name), AllPaths: allPaths,
 		}
 		var p *detect.Profile
 		if s != nil {

@@ -114,6 +114,9 @@ func normKey(k string) string {
 	return k
 }
 
+// PathKey is a key as the paths of findings show it: "[]" for a number.
+func PathKey(key string) string { return normKey(key) }
+
 func isDigits(s string) bool {
 	if s == "" {
 		return false
@@ -140,6 +143,16 @@ func keyIsData(k string) bool {
 // keysPath is the path segment for the keys of a map whose keys are data.
 // It only ever ends a path; the values under those keys stay under "*".
 const keysPath = "{}"
+
+// CutHere reports whether a path, as JoinPath renders it, has all the parts
+// that paths keep: it stands for what lies deeper too.
+func CutHere(shown string) bool {
+	n := strings.Count(shown, "[]") + strings.Count(shown, keysPath)
+	if keys := strings.NewReplacer("[]", "", keysPath, "").Replace(shown); keys != "" {
+		n += strings.Count(keys, ".") + 1
+	}
+	return n >= maxPathParts
+}
 
 func extend(path []string, key string) []string {
 	if len(path) >= maxPathParts {

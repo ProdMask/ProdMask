@@ -3,6 +3,7 @@ package scan
 import (
 	"database/sql"
 	"encoding/hex"
+	"fmt"
 	"net/netip"
 	"strings"
 	"testing"
@@ -324,5 +325,47 @@ func TestWeakenDeviceReferences(t *testing.T) {
 	weakenDeviceReferences(res, machines("hwid"))
 	if res.Findings[0].Confidence != model.ConfidenceHigh {
 		t.Errorf("joined to hwid: got %+v", res.Findings[0])
+	}
+}
+
+// TestAllPaths: a report lists 25 flagged paths of a value, and JudgeTable
+// gives them all, for a plain column, a key/value table's key and a row's
+// own subject.
+func TestAllPaths(t *testing.T) {
+	things := strings.Fields("apple banana grape lemon mango melon orange papaya peach pear plum quince hammer chisel drill saw wrench pliers " +
+		"ladder bucket shovel rake hoe axe anvil bolt screw nail hinge lock door window table chair bench shelf lamp sofa desk stool")
+	var parts []string
+	for i, thing := range things {
+		parts = append(parts, fmt.Sprintf(`"%s_password":"Winter-%d"`, thing, 2000+i))
+	}
+	value := sql.NullString{String: "{" + strings.Join(parts, ",") + "}", Valid: true}
+	tbl := &model.Table{Name: "options", PrimaryKey: []string{"option_id"}, Columns: []*model.Column{
+		col("option_id", "bigint"), col("option_name", "varchar"), col("option_value", "longtext")}}
+	meta := &preset.MetaTable{Key: "option_name", Value: "option_value"}
+	row := []sql.NullString{{String: "1", Valid: true}, {String: "sites", Valid: true}, value}
+	paths := func(fs []model.Finding) int {
+		n := 0
+		for _, f := range fs {
+			if f.Path != "" {
+				n++
+			}
+		}
+		return n
+	}
+	for _, all := range []bool{false, true} {
+		want := 25
+		if all {
+			want = len(things)
+		}
+		s := &sample.Sample{Columns: tbl.Columns, Hex: make([]bool, 3), Rows: [][]sql.NullString{row}}
+		if got := paths(analyzeColumns(tbl, s, &preset.Result{}, nil, all)); got != want {
+			t.Errorf("a plain column, all %v: %d paths, want %d", all, got, want)
+		}
+		kv := newKVRead()
+		kv.wholeRows([]sample.KV{{Key: "sites", PK: "1", Value: value.String}}, 20)
+		kv.allPaths = all
+		if fs, _ := analyzeKV(tbl, s, meta, kv); paths(fs) != want {
+			t.Errorf("a key's values, all %v: %d paths, want %d", all, paths(fs), want)
+		}
 	}
 }

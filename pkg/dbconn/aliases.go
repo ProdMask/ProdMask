@@ -333,7 +333,7 @@ func collectAliases(toks []stmtToken) (Aliases, map[int]bool) {
 		}
 		if !(strings.EqualFold(t.raw, "information_schema") && at(k+1).is('.') ||
 			at(k-1).is('.') && strings.EqualFold(at(k-2).raw, "information_schema")) {
-			al.Names[strings.ToLower(t.raw)] = true
+			al.Names[strings.ToLower(t.raw)], al.Names[foldName(t.raw)] = true, true
 		}
 		if at(k+1).is('.') && isName(at(k+2)) && at(k+3).is('(') {
 			qualifiedCall = true

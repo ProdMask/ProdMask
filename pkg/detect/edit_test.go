@@ -600,3 +600,36 @@ func FuzzEditStructured(f *testing.F) {
 		}
 	})
 }
+
+// TestEditLeafNames: a leaf's Path is cut at the eighth part, as the scan's
+// are, its Full isn't, and its Name is the nearest key above it that says
+// what it is.
+func TestEditLeafNames(t *testing.T) {
+	type leaf struct{ value, path, full, name string }
+	for _, c := range []struct {
+		value string
+		want  []leaf
+	}{
+		{`{"a":{"b":{"c":{"d":{"e":{"f":{"g":{"h":"8","api_key":["9"],"i":{"token":"10"}}}}}}}}}`, []leaf{
+			{"8", "a.b.c.d.e.f.g.h", "a.b.c.d.e.f.g.h", "h"},
+			{"9", "a.b.c.d.e.f.g.api_key", "a.b.c.d.e.f.g.api_key[]", "api_key"},
+			{"10", "a.b.c.d.e.f.g.i", "a.b.c.d.e.f.g.i.token", "token"},
+		}},
+		{`{"emails":["1",["2"]],"logins":{"jane@fixture.gr":"3"},"":"4"}`, []leaf{
+			{"1", "emails[]", "emails[]", "emails"}, {"2", "emails[][]", "emails[][]", "emails"}, {"3", "logins.*", "logins.*", "logins"}, {"4", "*", "*", ""},
+		}},
+		{"a:1:{" + phpStr("smtp") + "a:1:{" + phpStr("pass") + phpStr("1") + "}}", []leaf{{"1", "smtp.pass", "smtp.pass", "pass"}}},
+		{`["1"]`, []leaf{{"1", "[]", "[]", ""}}},
+	} {
+		var got []leaf
+		_, _, err := EditStructured(c.value, func(l Leaf) (string, bool) {
+			if l.Kind != LeafKey {
+				got = append(got, leaf{l.Value, JoinPath(l.Path), JoinPath(l.Full), l.Name})
+			}
+			return "", false
+		})
+		if err != nil || !slices.Equal(got, c.want) {
+			t.Errorf("%s: %q, %v; want %q", c.value, got, err, c.want)
+		}
+	}
+}

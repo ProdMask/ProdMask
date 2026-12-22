@@ -959,3 +959,87 @@ func TestSetOperatorNames(t *testing.T) {
 		}
 	}
 }
+
+// madeText is what Made says of the columns the statements below read, and
+// of the texts and functions beside them.
+func madeText(m Made) string {
+	var parts []string
+	for _, name := range []string{"*", "config", "plan", "p"} {
+		switch {
+		case m.Direct[name]:
+			parts = append(parts, name)
+		case m.Worked[name]:
+			parts = append(parts, name+" by path")
+		}
+	}
+	for _, text := range m.Texts {
+		parts = append(parts, strings.TrimSuffix("'"+text.Text+"' of "+text.Column, " of "))
+	}
+	for _, call := range slices.Sorted(maps.Keys(m.Calls)) {
+		parts = append(parts, call+"()")
+	}
+	return strings.Join(parts, ", ")
+}
+
+// TestMade: how a statement makes a column: the names an expression works
+// on, by a JSON path or whole, the texts beside them, with the column whose
+// value each path starts from, and the functions called.
+func TestMade(t *testing.T) {
+	for _, c := range []struct{ statement, name, want string }{
+		{"SELECT config FROM t", "t.config", ""},
+		{"SELECT config AS c FROM t", "t.c", ""},
+		{"SELECT MAX(config) FROM t", "MAX(config)", "config, MAX()"},
+		{"SELECT MAX(config) AS c FROM t", "c", "config, MAX()"},
+		{"SELECT (config) AS c FROM t", "c", "config"},
+		{"WITH w AS (SELECT config AS c FROM t) SELECT c FROM w", "w.c", ""},
+		{"WITH w (c) AS (SELECT config FROM t) SELECT MAX(c) AS m FROM w", "m", "config, MAX()"},
+		{"SELECT plan AS v FROM t UNION ALL SELECT config FROM t", "v", ""},
+		{"SELECT config->>'$.a' AS v FROM t", "v", "config by path, '$.a' of config, ->()"},
+		{"SELECT config->'$.a' FROM t", "config->'$.a'", "config by path, '$.a' of config, ->()"},
+		{"SELECT x.config -> '$.a' AS v FROM t x", "v", "config by path, '$.a' of config, ->()"},
+		{`SELECT config->>"$.a" AS v FROM t`, "v", "config by path, '$.a' of config, ->()"},
+		{"SELECT JSON_VALUE(config, '$.a') AS v FROM t", "v", "config by path, '$.a' of config, JSON_VALUE()"},
+		{"SELECT JSON_VALUE(s.t.config, '$.a') AS v FROM s.t", "v", "config by path, '$.a' of config, JSON_VALUE()"},
+		{"SELECT json_value(`config` , '$.a' RETURNING CHAR(20)) AS v FROM t", "v", "config by path, '$.a' of config, CHAR(), JSON_VALUE()"},
+		{"SELECT JSON_EXTRACT(config, '$.a', '$.b') AS v FROM t", "v", "config by path, '$.a' of config, '$.b' of config, JSON_EXTRACT()"},
+		{"SELECT JSON_EXTRACT(config, '$.a', p) AS v FROM t", "v", "config by path, p, '$**', '$.a' of config, JSON_EXTRACT()"},
+		{"SELECT JSON_EXTRACT(config, CONCAT('$', '.a')) AS v FROM t", "v", "config, '$**', '$', '.a', CONCAT(), JSON_EXTRACT()"},
+		{"SELECT JSON_EXTRACT(config, '$.a' '.b') AS v FROM t", "v", "config by path, '$**', '$.a' of config, '.b', JSON_EXTRACT()"},
+		{"SELECT JSON_VALUE(JSON_EXTRACT(config, '$.a'), '$.b') AS v FROM t", "v", "config by path, '$.b', '$.a' of config, JSON_EXTRACT(), JSON_VALUE()"},
+		{"SELECT x.c->>'$.b' AS v FROM (SELECT config->'$.a' AS c FROM t) x", "v", "config by path, '$.b', '$.a' of config, ->()"},
+		{"SELECT x.config->>'$.b' AS v FROM (SELECT config->'$.a' AS config FROM t) x", "v", "config by path, '$.b', '$.a', ->()"},
+		{"SELECT x.config->>'$.b' AS v FROM (SELECT config FROM t) x", "v", "config by path, '$.b' of config, ->()"},
+		{"SELECT x.config->>'$.b' AS v FROM (SELECT config FROM t UNION SELECT plan FROM t) x", "v", "config by path, plan by path, '$.b', ->()"},
+		{"SELECT config FROM t UNION ALL SELECT config->'$.a' FROM t", "config", "config, '$.a', '$.a', ->()"},
+		{"SELECT config->'$.a' AS v FROM t UNION ALL SELECT config FROM t", "v", "config, '$.a', ->()"},
+		{"SELECT * FROM t UNION ALL SELECT id, config->'$.a' FROM t", "config", "config, '$.a' of config, ->()"},
+		{"WITH a AS (SELECT config AS v FROM t), b AS (SELECT config->'$.a' AS v FROM t) SELECT a.v FROM a, b", "a.v", "config, '$.a' of config, ->()"},
+		{"SELECT config->'$.a' AS config FROM t", "config", "config by path, '$.a', '$.a', ->()"},
+		{"SELECT x.config->'$.a' AS v FROM (SELECT config FROM t) x UNION ALL SELECT plan FROM t", "v", "config by path, plan, '$.a', ->()"},
+		{"SELECT IFNULL(config, '$.a') AS v FROM t", "v", "config, '$.a', IFNULL()"},
+		{"SELECT JSON_REMOVE(config, '$.a') AS v FROM t", "v", "config, '$.a', JSON_REMOVE()"},
+		{"SELECT JSON_SET(config, '$.a', config->'$.b') AS v FROM t", "v", "config, '$.a', '$.b' of config, ->(), JSON_SET()"},
+		{"SELECT CASE WHEN config->>'$.a' = 'x' THEN config END AS v FROM t", "v", "config, '$.a' of config, 'x', ->()"},
+		{"SELECT j.v FROM t, JSON_TABLE(config, '$.a[*]' COLUMNS (v INT PATH '$.b', w INT PATH '$.c')) j", "j.v", "config by path, '$.a[*].b' of config, COLUMNS()"},
+		{"SELECT j.v FROM t, JSON_TABLE(config, '$' COLUMNS (NESTED PATH '$.a' COLUMNS (v INT PATH '$.b' DEFAULT 'x' ON EMPTY), n FOR ORDINALITY)) j", "j.v", "config by path, 'x', '$.a.b' of config, COLUMNS()"},
+		{"SELECT j.n FROM t, JSON_TABLE(config, '$' COLUMNS (n FOR ORDINALITY)) j", "j.n", "config by path, '$' of config, COLUMNS()"},
+		{"SELECT LEFT(config, 5) AS v FROM t", "v", "config, LEFT()"},
+		{"SELECT SUBSTRING(config, 1, 5) AS v FROM t", "v", "config, LEFT()"},
+		{"SELECT SUBSTRING(config, 1) AS v FROM t", "v", "config, LEFT()"},
+		{"SELECT SUBSTR(config, 1 + 3, 5) AS v FROM t", "v", "config, SUBSTR()"},
+		{"SELECT MID(config, 10, 5) AS v FROM t", "v", "config, MID()"},
+		{"SELECT SUBSTRING(config FROM 1 FOR 5) AS v FROM t", "v", "config, LEFT()"},
+		{"SELECT SUBSTRING(config FROM 7) AS v FROM t", "v", "config, SUBSTRING()"},
+		{"SELECT TRIM(config) AS v FROM t", "v", "config, TRIM()"},
+		{"SELECT TRIM(LEADING 'a' FROM config) AS v FROM t", "v", "config, 'a', SUBSTRING()"},
+		{"SELECT s.left(config) AS v FROM t", "v", "config, .LEFT()"},
+		{"SELECT @a := config, 1 AS v FROM t", "v", "*"},
+		{"SELECT *, 1 AS v FROM t", "t.config", ""},
+		{"SELECT COUNT(*) AS v FROM t", "v", "COUNT()"},
+		{"SELECT x.* FROM (SELECT UPPER(config) FROM t) x", "x.UPPER(config)", "config, UPPER()"},
+	} {
+		if got := madeText(StatementAliases(c.statement).Made(c.name)); got != c.want {
+			t.Errorf("%s: %s is made of %s, want %s", c.statement, c.name, got, c.want)
+		}
+	}
+}

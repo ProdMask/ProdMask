@@ -238,6 +238,10 @@ func lastName(path []string) int {
 	return -1
 }
 
+// Full reports whether the profile holds as many paths as it may, so that
+// its context decides which others count.
+func (p *Profile) Full() bool { return len(p.Paths) >= maxPaths }
+
 // pathContext is the context a path's name is judged in: the table's
 // words, the field's own name, then the keys above it.
 func (p *Profile) pathContext(keys []string) []string {

@@ -330,6 +330,8 @@ type kvRead struct {
 	// stands in for pks, since a dump's rows are told apart by their position
 	// in the file, not by key.
 	heldRows []bool
+	// allPaths asks for a finding on every flagged path (keyLimits).
+	allPaths bool
 }
 
 // guard applies the key-shape guard to the keys read so far, when the
@@ -861,7 +863,7 @@ func analyzeKV(t *model.Table, s *sample.Sample, meta *preset.MetaTable, kv *kvR
 		ds := detect.Subject{
 			Table: t.Name, Column: meta.Value, MetaKey: sub.shown, Name: sub.label, Context: words,
 			Hint: sub.hint, Sampled: sampled, Skipped: !sampled && sub.skipped,
-			Keys: keys, KeysPartial: partial, Setting: setting, Labels: meta.Labels,
+			Keys: keys, KeysPartial: partial, Setting: setting, Labels: meta.Labels, AllPaths: kv.allPaths,
 		}
 		var prof *detect.Profile
 		if sampled {
