@@ -1913,11 +1913,13 @@ func dataType(t string) string {
 	return strings.ToLower(strings.TrimPrefix(strings.ToUpper(t), "UNSIGNED "))
 }
 
-// classType is a type of the class, for judging a label by name.
+// classType is a type of the class, for judging a label by name. A number
+// under a phone's name may be a count of them, so a number's type is one that
+// holds no phone number: a column of its own type is judged by its table.
 func classType(class string) string {
 	switch class {
 	case "number":
-		return "int"
+		return "mediumint"
 	case "date":
 		return "datetime"
 	case "binary":

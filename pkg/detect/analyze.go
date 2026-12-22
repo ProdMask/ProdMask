@@ -407,6 +407,11 @@ func judge(base model.Finding, nm *NameMatch, source string, tokens []string, p 
 				case labelLike(nm.Category, p):
 					f.Confidence = model.ConfidenceLow
 					f.Note = appendNote(f.Note, "sampled values look like field names, placeholders or flags")
+				case nm.Category == model.CatNationalID && st.tc&tInt != 0 && p.leafMaxDigits() < 7:
+					// Every ID a number column is found by has eight digits or more,
+					// but for zeros it starts with; an amount or a reference has fewer.
+					f.Confidence = model.ConfidenceLow
+					f.Note = appendNote(f.Note, "sampled values have too few digits for a "+label)
 				case needsDigits[nm.Category] > 0 && !part && p.leafMaxDigits() < needsDigits[nm.Category]:
 					f.Confidence = model.ConfidenceLow
 					f.Note = appendNote(f.Note, "sampled values have too few digits for a "+label)

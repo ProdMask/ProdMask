@@ -103,6 +103,9 @@ const (
 	tGeo
 	tJSON
 	tOther
+	// tPlainInt is INT alone, which is tSmallInt too: a phone number or a
+	// national ID fits it, but not a TINYINT, a SMALLINT or a MEDIUMINT.
+	tPlainInt
 
 	tInt typeClass = tSmallInt | tBigInt
 )
@@ -116,8 +119,10 @@ func classOf(dataType string) typeClass {
 		return tStr | tJSON
 	case "enum", "set":
 		return tEnum
-	case "tinyint", "smallint", "mediumint", "int", "integer":
+	case "tinyint", "smallint", "mediumint":
 		return tSmallInt
+	case "int", "integer":
+		return tSmallInt | tPlainInt
 	case "bigint":
 		return tBigInt
 	case "decimal", "numeric", "float", "double", "real":

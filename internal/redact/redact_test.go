@@ -169,6 +169,23 @@ func TestNumberKey(t *testing.T) {
 	}
 }
 
+// A count under a phone's or an ID's name shows, and a column of that name
+// stays replaced, whatever reads it.
+func TestCounts(t *testing.T) {
+	h := newHarness(false, nil, table("orders", "id int", "channel varchar"), table("calls", "id int", "phone int", "ssn bigint"))
+	for _, c := range []struct{ stmt, col, value, want string }{
+		{"SELECT COUNT(*) AS phone FROM orders o WHERE o.channel = 'phone'", "phone BIGINT", "42", ""},
+		{"SELECT COUNT(o.id) AS ssn FROM orders o", "ssn BIGINT", "42", ""},
+		{"SELECT c.phone FROM calls c", "c.phone INT", "2105550123", "phone"},
+		{"SELECT x.phone FROM (SELECT c.phone FROM calls c) x", "x.phone INT", "2105550123", "phone"},
+		{"SELECT MAX(c.ssn) AS ssn FROM calls c", "ssn BIGINT", "123456789", "national_id"},
+	} {
+		if got := h.run(c.stmt, []string{c.col}, []Value{text(c.value)}).Rows[0][0]; kindOf(got) != c.want || c.want == "" && got != c.value {
+			t.Errorf("%s: %v", c.stmt, got)
+		}
+	}
+}
+
 func TestAttribution(t *testing.T) {
 	orders := table("orders", "id int", "customer_id int", "status varchar")
 	h := newHarness(false, nil, customers(), orders)

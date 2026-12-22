@@ -488,3 +488,76 @@ func TestWebhookAndCredentialNames(t *testing.T) {
 		}
 	}
 }
+
+// TestNumberColumns: national IDs in an INT or a BIGINT, and phone numbers in
+// an INT, are found by the words that can't name a reference, a count, an
+// amount or a flag there. The values settle what a name can't.
+func TestNumberColumns(t *testing.T) {
+	find := func(column, dataType string, values ...string) []model.Finding {
+		sub := Subject{Table: "customers", Column: column, Name: column, DataType: dataType, Context: Tokens("customers"), Sampled: len(values) > 0}
+		var p *Profile
+		if len(values) > 0 {
+			p = NewProfileNamed(column)
+			for _, v := range values {
+				p.Add(v)
+			}
+		}
+		return Analyze(sub, p)
+	}
+	for _, c := range []struct {
+		columns  string
+		cat      model.Category
+		mask     string
+		on, none string // types it's found on, and not
+	}{
+		{"ssn customer_ssn social_security social_security_number ssn_number nin afm amka cpf cnpj pesel bsn", model.CatNationalID, "fake_number",
+			"int integer bigint", "tinyint smallint mediumint decimal"},
+		{"phone telephone phone_number telephone_number mobile_number phone_no telephone_no mobile_no cell_phone msisdn home_phone phone1 phone_2", model.CatPhone, "fake_phone",
+			"int integer bigint decimal", "tinyint smallint mediumint"},
+		{"mobile tel fax", model.CatPhone, "fake_phone", "bigint decimal", "tinyint smallint mediumint int"},
+	} {
+		for _, column := range strings.Fields(c.columns) {
+			for _, typ := range strings.Fields(c.on) {
+				if fs := find(column, typ); len(fs) != 1 || fs[0].Category != c.cat || fs[0].Mask != c.mask {
+					t.Errorf("%s %s: %+v, want %s with %s", column, typ, fs, c.cat, c.mask)
+				}
+			}
+			for _, typ := range strings.Fields(c.none) {
+				if fs := find(column, typ); len(fs) != 0 {
+					t.Errorf("%s %s: %+v, want nothing", column, typ, fs)
+				}
+			}
+		}
+	}
+	// References, amounts, counts and flags; and UK numbers, which have letters.
+	for _, column := range strings.Fields("tax_id vat_id vat tax_number id_number ssn_id ssn_hash social_security_wages social_security_tax " +
+		"national_insurance national_insurance_contribution nino phone_id phone_type phone_verified phone_count phone_calls phone_orders " +
+		"verified_phone verified_ssn") {
+		if fs := find(column, "int"); len(fs) != 0 {
+			t.Errorf("%s int: %+v, want nothing", column, fs)
+		}
+	}
+	for _, c := range []struct {
+		column string
+		values []string
+		sure   bool
+	}{
+		{"phone", []string{"2101234567", "2109876543", "2105550123"}, true},
+		{"ssn", []string{"900112345", "900198765"}, true},
+		{"phone", []string{"1", "2", "3"}, false},
+		{"phone", []string{"0", "1", "1"}, false},
+		{"ssn", []string{"0", "1", "1"}, false},
+		{"bsn", []string{"17", "18", "21"}, false},
+		{"bsn", []string{"4001", "4002", "4005"}, false},       // references
+		{"social_security", []string{"15500", "22310"}, false}, // amounts
+		{"ssn", []string{"123456", "123457"}, false},
+		{"ssn", []string{"1234567", "123456"}, true},           // one starts with two zeros
+		{"pesel", []string{"2110112345", "90011212345"}, true}, // one starts with a zero
+		{"social_security", []string{"900112345", "10112345"}, true},
+	} {
+		fs := find(c.column, "int", c.values...)
+		if len(fs) != 1 || (fs[0].Confidence > model.ConfidenceLow) != c.sure {
+			t.Errorf("%s INT holding %v: %+v, want sure %v", c.column, c.values, fs, c.sure)
+		}
+	}
+}

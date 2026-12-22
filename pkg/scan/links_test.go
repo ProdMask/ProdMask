@@ -192,6 +192,8 @@ func TestDumpNumberLinks(t *testing.T) {
 		{"msisdn bigint", "msisdn bigint", phones, "child.msisdn fake_phone, parent.msisdn fake_phone"},
 		{"subscriber bigint", "msisdn bigint", phones, "child.subscriber fake_phone, parent.msisdn fake_phone"},
 		{"msisdn bigint", "id bigint", phones, "child.msisdn fake_phone, parent.id fake_phone"},
+		{"cpf bigint", "number bigint", ids, "child.cpf fake_number, parent.number fake_number"},
+		{"cpf bigint", "id bigint", ids, "child.cpf fake_number, parent.id fake_number"},
 		{"account_number bigint", "id bigint AUTO_INCREMENT", ids, ""},
 		{"account_number bigint", "id bigint", ids, ""},
 		{"postcode int", "postcode int", func(i int) string { return fmt.Sprint(15400 + i) }, "child.postcode fake_number, parent.postcode fake_number"},

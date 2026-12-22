@@ -22,6 +22,8 @@ A primary key stored as a number, such as `msisdn`, is now judged by its name, u
 
 The starter config now writes `null`, not `keep`, for a card's security code, such as `cvv`, `cvc` or `card_verification_code`. Some of those names are new high findings, `card_verification_code` and Magento's `cc_cid_enc` among them, so a `--fail-on` gate that passed may fail. A column that only says how a check of the code went, such as `cvv_result`, is now a low finding, so a gate that failed on one may pass. `card_code` stays a high finding with `keep`, since gift and customer cards use that name too.
 
+National IDs in `INT` and `BIGINT` columns, such as `ssn` or `cpf`, and phone numbers in `INT` columns, such as `phone` or `msisdn`, are now found: high findings where the values fit, low-confidence ones where they don't. So a `--fail-on` gate that passed may fail, and a hash file for `prodmask leak-check` has to be made again to cover them.
+
 ## v0.18.2
 
 `prodmask scan` warns about a table whose columns the server doesn't list, such as one the login can't read, and `leak-check hash` leaves that table out as not read. So a `compare --fail-on` gate that passed may fail.
