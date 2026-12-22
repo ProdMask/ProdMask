@@ -437,6 +437,20 @@ func (e *env) actionScheduler(p string) {
 		return
 	}
 	q := sample.QuoteIdent(t)
+	rows, err := e.rows("SELECT hook, COUNT(*) FROM "+q+" WHERE status = 'pending' AND hook LIKE ? ESCAPE '!'"+
+		" GROUP BY hook ORDER BY hook LIMIT 100", "%scheduled!_subscription!_payment%")
+	if err != nil {
+		e.warn(fmt.Sprintf("could not count scheduled subscription payments: %s", dbconn.ErrorText(err)))
+	}
+	for _, r := range rows { // each is a finding, so the limit hides none
+		lead := fmt.Sprintf("%s subscription renewal payments are scheduled", r[1])
+		rest := "; staging would try to charge customers when they fall due"
+		e.sideEffect(model.SideEffect{
+			Platform: wc, Kind: "payments", Label: "charge customers", Table: t, Item: detect.ShowKey(r[0]),
+			Severity: model.SeverityCritical, Count: parseCount(r[1]), Lead: lead, Summary: lead + rest,
+			Fix: "Cancel these actions in the copy, or make sure WooCommerce Subscriptions starts in staging mode",
+		})
+	}
 	total, err := e.count("SELECT COUNT(*) FROM " + q + " WHERE status = 'pending'")
 	if err != nil {
 		e.warn(fmt.Sprintf("could not count scheduled actions: %s", dbconn.ErrorText(err)))
@@ -445,23 +459,12 @@ func (e *env) actionScheduler(p string) {
 	if total == 0 {
 		return
 	}
-	rows, err := e.rows("SELECT hook, COUNT(*) FROM " + q + " WHERE status = 'pending' GROUP BY hook ORDER BY COUNT(*) DESC LIMIT 10")
+	rows, err = e.rows("SELECT hook, COUNT(*) FROM " + q + " WHERE status = 'pending' GROUP BY hook ORDER BY COUNT(*) DESC LIMIT 10")
 	if err != nil {
 		e.warn(fmt.Sprintf("could not group scheduled actions: %s", dbconn.ErrorText(err)))
 	}
-	for _, r := range rows {
-		if strings.Contains(r[0], "scheduled_subscription_payment") {
-			lead := fmt.Sprintf("%s subscription renewal payments are scheduled", r[1])
-			rest := "; staging would try to charge customers when they fall due"
-			e.sideEffect(model.SideEffect{
-				Platform: wc, Kind: "payments", Label: "charge customers", Table: t, Item: detect.ShowKey(r[0]),
-				Severity: model.SeverityCritical, Count: parseCount(r[1]), Lead: lead, Summary: lead + rest,
-				Fix: "Cancel these actions in the copy, or make sure WooCommerce Subscriptions starts in staging mode",
-			})
-		}
-	}
 	lead := fmt.Sprintf("%d pending scheduled actions would run on staging", total)
-	rest := fmt.Sprintf(" (most common: %s)", topCounts(rows, 3))
+	rest := fmt.Sprintf(" (most common: %s)", topCounts(rows, 3)) // ten hooks can leave out the renewals
 	e.sideEffect(model.SideEffect{
 		Platform: wc, Kind: "scheduled_jobs", Label: "run scheduled actions", Table: t, Severity: model.SeverityMedium,
 		Count: total, Lead: lead, Summary: lead + rest,
