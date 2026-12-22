@@ -5,9 +5,16 @@ package dbconn
 // has each. The names come from each server's help tables (the function
 // categories, without those for loadable functions, components and
 // plugins) and from MariaDB's information_schema.SQL_FUNCTIONS, minus the
-// loadable functions a stock server registers. A script outside the
-// repository gathers them; the classes are set by hand, by reading every
-// name. TestAgentFunctionsCoverServer checks the list against a server.
+// loadable functions a stock server registers; a few that they leave out,
+// such as ST_MULTIPOINTFROMTEXT, come from the servers' source. A script
+// outside the repository gathers them; the classes are set by hand, by
+// reading every name.
+//
+// Each server keeps the names the list allows on it, so no new loadable
+// function can have one: TestAgentFunctionsCoverServer checks that, and the
+// list, against a server. An older server lacks some of these functions. There
+// a loadable function can have such a name, and it keeps the name when that
+// server is upgraded.
 
 // funcClass says what calling a function can do.
 type funcClass uint8
@@ -372,7 +379,6 @@ var agentFuncs = map[string]agentFunc{
 	"OR":                                 {classPure, onMySQL},
 	"ORD":                                {classPure, onMySQL | onMariaDB},
 	"OVERLAPS":                           {classPure, onMariaDB},
-	"PARENTHESES":                        {classPure, onMariaDB},
 	"PASSWORD":                           {classPure, onMariaDB},
 	"PERCENTILE_CONT":                    {classPure, onMariaDB},
 	"PERCENTILE_DISC":                    {classPure, onMariaDB},
@@ -510,12 +516,18 @@ var agentFuncs = map[string]agentFunc{
 	"ST_LONGFROMGEOHASH":                 {classPure, onMySQL},
 	"ST_LONGITUDE":                       {classPure, onMySQL},
 	"ST_MAKEENVELOPE":                    {classPure, onMySQL},
-	"ST_MLINEFROMTEXT":                   {classPure, onMySQL},
-	"ST_MLINEFROMWKB":                    {classPure, onMySQL},
-	"ST_MPOINTFROMTEXT":                  {classPure, onMySQL},
-	"ST_MPOINTFROMWKB":                   {classPure, onMySQL},
-	"ST_MPOLYFROMTEXT":                   {classPure, onMySQL},
-	"ST_MPOLYFROMWKB":                    {classPure, onMySQL},
+	"ST_MLINEFROMTEXT":                   {classPure, onMySQL | onMariaDB},
+	"ST_MLINEFROMWKB":                    {classPure, onMySQL | onMariaDB},
+	"ST_MPOINTFROMTEXT":                  {classPure, onMySQL | onMariaDB},
+	"ST_MPOINTFROMWKB":                   {classPure, onMySQL | onMariaDB},
+	"ST_MPOLYFROMTEXT":                   {classPure, onMySQL | onMariaDB},
+	"ST_MPOLYFROMWKB":                    {classPure, onMySQL | onMariaDB},
+	"ST_MULTILINESTRINGFROMTEXT":         {classPure, onMySQL | onMariaDB},
+	"ST_MULTILINESTRINGFROMWKB":          {classPure, onMySQL | onMariaDB},
+	"ST_MULTIPOINTFROMTEXT":              {classPure, onMySQL | onMariaDB},
+	"ST_MULTIPOINTFROMWKB":               {classPure, onMySQL | onMariaDB},
+	"ST_MULTIPOLYGONFROMTEXT":            {classPure, onMySQL | onMariaDB},
+	"ST_MULTIPOLYGONFROMWKB":             {classPure, onMySQL | onMariaDB},
 	"ST_NUMGEOMETRIES":                   {classPure, onMySQL | onMariaDB},
 	"ST_NUMINTERIORRINGS":                {classPure, onMySQL | onMariaDB},
 	"ST_NUMPOINTS":                       {classPure, onMySQL | onMariaDB},
@@ -610,5 +622,4 @@ var agentFuncs = map[string]agentFunc{
 	"Y":                                  {classPure, onMariaDB},
 	"YEAR":                               {classPure, onMySQL | onMariaDB},
 	"YEARWEEK":                           {classPure, onMySQL | onMariaDB},
-	"_ROWID":                             {classPure, onMariaDB},
 }

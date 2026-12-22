@@ -414,6 +414,10 @@ func (a *agentCheck) call(k int) error {
 	}
 	if f, ok := agentFuncs[t.text]; ok && a.builtIn(f) && t.kind == tokWord {
 		if f.class.allowed() {
+			// The server lets no new loadable function have a name the list
+			// allows. So a call it doesn't read as its own function's, such as
+			// POINT(1) on MariaDB, reaches a stored function of this database,
+			// which an agent may call by its qualified name anyway.
 			return nil
 		}
 		return refuseAgent(fmt.Sprintf("a call to %s, which %s", t.text, classWords[f.class]))

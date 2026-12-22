@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
+	"maps"
 	"regexp"
 	"sort"
 	"strings"
@@ -15,7 +17,9 @@ import (
 
 // helpFunctionCategories are the server help categories whose topics are
 // functions and operators: the ones the list's generator reads. Those for
-// loadable functions, components and plugins are left out.
+// loadable functions, components and plugins are left out. They're compared in
+// lower case, as MariaDB 11.8.10 spells some in another; it keeps the spatial
+// functions in a category of its own, Geographic Features.
 var helpFunctionCategories = wordLines(`Aggregate Functions and Modifiers
 Bit Functions
 Cast Functions and Operators
@@ -62,12 +66,13 @@ Polygon Properties
 Sequences
 Functions
 Operators
-Spider Functions`)
+Spider Functions
+Geographic Features`)
 
 func wordLines(s string) map[string]bool {
 	m := map[string]bool{}
 	for _, line := range strings.Split(s, "\n") {
-		m[strings.TrimSpace(line)] = true
+		m[strings.ToLower(strings.TrimSpace(line))] = true
 	}
 	return m
 }
@@ -87,26 +92,37 @@ func helpTopicName(topic string) string {
 	return t
 }
 
-// hasFunction reports whether the server has a function of that name, by
-// preparing a call to it, which runs nothing. The help tables can't say:
-// MariaDB 11.8.10's describe functions 11.8 lacks, such as TRUNC. Those
-// mustn't go on the list, since an agent's call would reach a loadable or
-// stored function of that name.
-func hasFunction(ctx context.Context, db *sql.DB, name string) bool {
-	stmt, err := db.PrepareContext(ctx, "SELECT "+name+"()")
+// keepsName reports whether the server keeps a function's name for itself, so
+// that no loadable function can have it: it refuses to read a CREATE FUNCTION
+// for one. Preparing that statement creates nothing. The help tables can't say:
+// MariaDB 11.8.10's describe functions 11.8 lacks, such as TRUNC.
+func keepsName(ctx context.Context, t *testing.T, db *sql.DB, name string) bool {
+	t.Helper()
+	stmt, err := db.PrepareContext(ctx, "CREATE FUNCTION `"+name+"` RETURNS INTEGER SONAME 'x.so'")
 	if err == nil {
 		stmt.Close()
+		return false
 	}
 	var my *mysql.MySQLError
-	return !errors.As(err, &my) || my.Number != 1305 // ER_SP_DOES_NOT_EXIST
+	if errors.As(err, &my) {
+		switch my.Number {
+		case 1585: // ER_NATIVE_FCT_NAME_COLLISION
+			return true
+		case 1295: // ER_UNSUPPORTED_PS, from a server that prepares no CREATE FUNCTION
+			return false
+		}
+	}
+	t.Fatalf("preparing a loadable function called %s: %v, want error 1585 or 1295, or none", name, err)
+	return false
 }
 
 // TestAgentFunctionsCoverServer checks agent_functions.go against the
 // server it runs on, as its root user: the help tables, and on MariaDB its
 // registry of functions, aren't empty; every function in them that the
-// server has is on the list for this flavour; and no name the list allows
-// is a loadable function here. A new server version that adds a function
-// fails it, so the function is classified before an agent can call it.
+// server has is on the list for this flavour; and no loadable function has,
+// or on the versions the list is for can have, a name the rules let stand
+// before '('. A new server version that adds a function fails it, so the
+// function is classified before an agent can call it.
 func TestAgentFunctionsCoverServer(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
@@ -132,11 +148,12 @@ func TestAgentFunctionsCoverServer(t *testing.T) {
 			t.Fatal(err)
 		}
 		topics++
-		if n := helpTopicName(topic); n != "" && helpFunctionCategories[category] {
+		if n := helpTopicName(topic); n != "" && helpFunctionCategories[strings.ToLower(category)] {
 			names[n] = true
 		}
 	}
 	rows.Close()
+	delete(names, "GEOMETRY") // a type, which MariaDB 11.8.10's help has beside the spatial functions
 	if topics == 0 || len(names) < 200 {
 		t.Fatalf("%s's help tables hold %d topics and %d functions: load them, or the list can't be checked", flavor, topics, len(names))
 	}
@@ -174,13 +191,18 @@ func TestAgentFunctionsCoverServer(t *testing.T) {
 		delete(names, strings.ToUpper(n))
 	}
 	rows.Close()
+	for n, want := range map[string]bool{"ABS": true, "PRODMASK_NO_SUCH": false} {
+		if got := keepsName(ctx, t, admin, n); got != want {
+			t.Fatalf("%s keeps the name %s for itself: %v, want %v", flavor, n, got, want)
+		}
+	}
 	var missing []string
 	for n := range names {
 		f, ok := agentFuncs[n]
 		listed := ok && f.flavors&bit != 0
 		// The rules let a word of parenKeywords, such as RLIKE, stand before
 		// '(' without asking the list.
-		if !listed && !parenKeywords[n] && hasFunction(ctx, admin, n) {
+		if !listed && !parenKeywords[n] && keepsName(ctx, t, admin, n) {
 			missing = append(missing, n)
 		}
 	}
@@ -188,9 +210,37 @@ func TestAgentFunctionsCoverServer(t *testing.T) {
 	if len(missing) > 0 {
 		t.Errorf("%s (%s) has functions agent_functions.go doesn't list for it; classify them: %s", flavor, version, strings.Join(missing, " "))
 	}
+	allowed := wordSet(`ANY SOME AGAINST COLUMNS ROW`) // nonReservedAt's, on both servers
+	if flavor == "mysql" {
+		allowed["LATERAL"], allowed["OF"] = true, true
+	}
+	maps.Copy(allowed, parenKeywords)
+	for n, f := range agentFuncs {
+		if f.class.allowed() && f.flavors&bit != 0 {
+			allowed[n] = true
+		}
+	}
+	var free []string
+	for n := range allowed {
+		if !keepsName(ctx, t, admin, n) {
+			free = append(free, n)
+		}
+	}
+	if len(free) > 0 {
+		var major, minor int
+		if _, err := fmt.Sscanf(version, "%d.%d", &major, &minor); err != nil {
+			t.Fatalf("%s's version is %q: %v", flavor, version, err)
+		}
+		report := t.Errorf
+		if oldest := map[string][2]int{"mysql": {8, 4}, "mariadb": {11, 8}}[flavor]; major < oldest[0] || major == oldest[0] && minor < oldest[1] {
+			report = t.Logf // the list is for later versions
+		}
+		sort.Strings(free)
+		report("%s (%s) doesn't keep these names the rules allow, so a loadable function could have one: %s", flavor, version, strings.Join(free, " "))
+	}
 	for _, n := range loadable {
-		if f, ok := agentFuncs[n]; ok && f.class.allowed() && f.flavors&bit != 0 {
-			t.Errorf("%s is a loadable function on this server, and the list allows it", n)
+		if allowed[n] {
+			t.Errorf("%s is a loadable function on this server, and the rules allow it", n)
 		}
 	}
 }

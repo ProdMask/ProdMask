@@ -263,6 +263,10 @@ var agentAllowed = []string{
 	`SELECT COUNT(*), SUM(total), GROUP_CONCAT(DISTINCT a ORDER BY a SEPARATOR ',') FROM orders`,
 	`SELECT LEFT(a, 3), RIGHT(a, 2), INSERT(a, 1, 2, 'x'), REPLACE(a, 'x', 'y'), MOD(a, 3), TRUNCATE(a, 1) FROM t`,
 	`SELECT JSON_EXTRACT(a, '$.x'), JSON_UNQUOTE(a) FROM t`,
+	`SELECT ST_AsText(ST_MPointFromText('MULTIPOINT(1 1)')), ST_AsText(ST_MultiPolygonFromText('MULTIPOLYGON(((0 0, 1 0, 1 1, 0 0)))'))`,
+	`SELECT ST_MLineFromText(a), ST_MPolyFromText(a), ST_MultiLineStringFromText(a), ST_MultiPointFromText(a) FROM t`,
+	`SELECT ST_MLineFromWKB(w), ST_MPointFromWKB(w), ST_MPolyFromWKB(w), ST_MultiLineStringFromWKB(w), ST_MultiPointFromWKB(w), ST_MultiPolygonFromWKB(w) ` +
+		`FROM (SELECT ST_AsBinary(ST_GeomFromText(a)) AS w FROM t) x`,
 	`SELECT TRIM(BOTH ' ' FROM (a)), EXTRACT(YEAR FROM d), POSITION('a' IN b), SUBSTRING(a FROM 2 FOR 3) FROM t`,
 	`SELECT * FROM t WHERE (a, b) IN (ROW(1, 2), ROW(3, 4))`,
 	`SELECT * FROM t WHERE a = ANY (SELECT a FROM orders)`,
@@ -364,11 +368,23 @@ func TestAgentFlavor(t *testing.T) {
 		t.Errorf("unknown flavour: %q: %v, want a refusal", q, err)
 	}
 	// MariaDB reserves neither OF nor LATERAL: there they call functions of
-	// those names. KDF there burns time as its iterations ask.
+	// those names. KDF there burns time as its iterations ask. PARENTHESES
+	// and _ROWID are titles of its help pages, and TRUNC a function of a
+	// later version: a call to one on 11.8 would reach a loadable or stored
+	// function.
 	for _, q := range []string{`SELECT OF(1)`, `SELECT 1, LATERAL(1)`, `SELECT * FROM orders o, LATERAL (SELECT 1) AS x`,
-		`SELECT 1 MEMBER OF ('[1, 2]')`, `SELECT KDF('a', 'b', 'c', 'd', 100000000)`} {
+		`SELECT 1 MEMBER OF ('[1, 2]')`, `SELECT KDF('a', 'b', 'c', 'd', 100000000)`,
+		`SELECT PARENTHESES(1)`, `SELECT _ROWID(1)`, `SELECT TRUNC(1.5)`} {
 		if err := CheckAgentStatement(q, testScope("mariadb")); !errors.Is(err, ErrAgentStatement) {
 			t.Errorf("mariadb: %q: %v, want a refusal", q, err)
+		}
+	}
+	// MariaDB doesn't read these as its own functions' calls. They're allowed
+	// on purpose: it keeps the names, so they can only reach this database's
+	// stored functions, which an agent may call anyway.
+	for _, q := range []string{`SELECT POINT(1)`, `SELECT COUNT (1)`, `SELECT JSON_TABLE(1)`} {
+		if err := CheckAgentStatement(q, testScope("mariadb")); err != nil {
+			t.Errorf("mariadb: %q: %v, want it allowed", q, err)
 		}
 	}
 	if err := CheckAgentStatement(`SELECT OF(1)`, testScope("mysql")); !errors.Is(err, ErrAgentStatement) {
