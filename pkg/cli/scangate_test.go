@@ -113,3 +113,60 @@ func TestScanFindsRenewals(t *testing.T) {
 		t.Errorf("scan with no gate: status %d\n%s", code, said)
 	}
 }
+
+// TestScanFindsCrowdedOutSettings scans databases where hundreds of other
+// settings, stored first, have names like the one that matters.
+func TestScanFindsCrowdedOutSettings(t *testing.T) {
+	var shipping, titles, recipients []string
+	for i := range 320 {
+		shipping = append(shipping, fmt.Sprintf(`('woocommerce_flat_rate_%d_settings', 'a:2:{s:5:"title";s:9:"Flat rate";s:4:"cost";s:1:"5";}')`, i+1))
+	}
+	for i := range 5100 {
+		titles = append(titles, fmt.Sprintf("('payment/method_%04d/title', 'Pay later')", i))
+	}
+	for i := range 60 {
+		recipients = append(recipients, fmt.Sprintf("('plugin_%02d_recipient', 'shop-team')", i))
+	}
+	const (
+		options = "INSERT INTO wp_options (option_name, option_value) VALUES "
+		config  = "INSERT INTO core_config_data (path, value) VALUES "
+		site    = "INSERT INTO core_config_data (scope, scope_id, path, value) VALUES "
+	)
+	for _, c := range []struct {
+		name, failOn string
+		statements   []string
+		want         []effect
+	}{
+		{"gateway", "high", append(shopTables(), options+strings.Join(shipping, ", "),
+			options+`('woocommerce_stripe_settings', 'a:2:{s:7:"enabled";s:3:"yes";s:8:"testmode";s:2:"no";}')`),
+			[]effect{{Label: "take live payments", Item: "woocommerce_stripe_settings", Severity: "high"}}},
+		{"magento", "high", []string{
+			"CREATE TABLE core_config_data (config_id INT NOT NULL AUTO_INCREMENT PRIMARY KEY, scope VARCHAR(8) NOT NULL DEFAULT 'default', " +
+				"scope_id INT NOT NULL DEFAULT 0, path VARCHAR(255) NOT NULL, value TEXT, UNIQUE KEY scope_path (scope, scope_id, path))",
+			"CREATE TABLE eav_attribute (attribute_id INT NOT NULL PRIMARY KEY)",
+			"CREATE TABLE sales_order (entity_id INT NOT NULL PRIMARY KEY)",
+			config + strings.Join(titles, ", "),
+			config + "('payment/zz_card/active', '1'), ('payment/zz_card/sandbox_flag', '0')",
+			// Live at one website, which takes "active" from the default scope.
+			config + "('payment/zz_site/active', '1'), ('payment/zz_site/sandbox_flag', '1')",
+			site + "('websites', 1, 'payment/zz_site/sandbox_flag', '0')"},
+			[]effect{{Label: "take live payments", Item: "payment/zz_card", Severity: "high"},
+				{Label: "take live payments", Item: "payment/zz_site", Severity: "high"}}},
+		{"recipient", "medium", append(shopTables(), options+strings.Join(recipients, ", "),
+			options+"('zz_recipient', 'manager@fixture-store.gr')"),
+			[]effect{{Label: "email staff", Severity: "medium", Count: 1}}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dsn := makeDatabase(t, "prodmask_cli_fixture_gate_"+c.name, c.statements...)
+			code, res, said := scanJSON(t, dsn, "--fail-on", c.failOn)
+			if code != ExitFindings {
+				t.Errorf("status %d\n%s", code, said)
+			}
+			for _, want := range c.want {
+				if !slices.Contains(res.SideEffects, want) {
+					t.Errorf("no %+v among %+v", want, res.SideEffects)
+				}
+			}
+		})
+	}
+}

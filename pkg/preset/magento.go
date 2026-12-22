@@ -143,43 +143,18 @@ func (e *env) eavLabels(p string) func(string) string {
 
 func (e *env) magentoPayments(p string) {
 	cfg := p + "core_config_data"
-	rows, err := e.rows("SELECT path, value FROM " + sample.QuoteIdent(cfg) + " WHERE path LIKE 'payment/%' LIMIT 5000")
+	rows, err := e.rows("SELECT path, value, scope, scope_id FROM " + sample.QuoteIdent(cfg) + " WHERE path LIKE 'payment/%' AND (path LIKE '%/active' OR " + holdsLiveWord("path") + ") LIMIT 5000")
 	if err != nil {
 		e.warn(fmt.Sprintf("could not read Magento payment settings: %s", dbconn.ErrorText(err)))
 		return
 	}
-	methods := map[string]map[string]string{}
-	for _, r := range rows {
-		parts := strings.SplitN(r[0], "/", 3)
-		if len(parts) != 3 {
-			continue
-		}
-		if methods[parts[1]] == nil {
-			methods[parts[1]] = map[string]string{}
-		}
-		// Any scope that turns a method on or to live mode counts.
-		if old, ok := methods[parts[1]][parts[2]]; !ok || old == "0" || old == "" {
-			methods[parts[1]][parts[2]] = r[1]
-		}
-	}
-	names := make([]string, 0, len(methods))
-	for m := range methods {
-		names = append(names, m)
-	}
-	sort.Strings(names)
-	for _, m := range names {
-		kv := methods[m]
-		if !yes(kv["active"]) {
-			continue
-		}
-		if live, known := liveMode(kv); known && live {
-			lead := fmt.Sprintf("Payment method %q is active in live mode", detect.ShowKey(m))
-			e.sideEffect(model.SideEffect{
-				Platform: mg, Kind: "payments", Label: "take live payments", Table: cfg, Item: "payment/" + detect.ShowKey(m),
-				Severity: model.SeverityHigh, Lead: lead, Summary: lead,
-				Fix: "Switch it to sandbox or test mode and replace the live credentials in the copy",
-			})
-		}
+	for _, m := range liveMethods(rows) {
+		lead := fmt.Sprintf("Payment method %q is active in live mode", detect.ShowKey(m))
+		e.sideEffect(model.SideEffect{
+			Platform: mg, Kind: "payments", Label: "take live payments", Table: cfg, Item: "payment/" + detect.ShowKey(m),
+			Severity: model.SeverityHigh, Lead: lead, Summary: lead,
+			Fix: "Switch it to sandbox or test mode and replace the live credentials in the copy",
+		})
 	}
 }
 
@@ -229,4 +204,80 @@ func (e *env) magentoCron(p string) {
 		Count: total, Lead: lead, Summary: lead + rest,
 		Fix: "Empty cron_schedule in the copy and keep cron off until the copy is checked",
 	})
+}
+
+// liveMethods names, in order, the payment methods that are active in live mode
+// in some scope, from rows of path, value, scope and scope_id. Each scope that
+// sets anything of a method is judged by itself, with what it inherits: a
+// website from the default scope, and a store view from the default scope and
+// from its website. The rows don't say which website that is, or whether it sets
+// the method at all, so a store view is judged over the default scope alone and
+// over each website that sets the method. A scope of another name counts as a
+// store view.
+func liveMethods(rows [][]string) []string {
+	type settings map[string]string
+	type scopes struct {
+		def              settings
+		websites, stores map[string]settings
+	}
+	methods := map[string]*scopes{}
+	for _, r := range rows {
+		parts := strings.SplitN(r[0], "/", 3)
+		if len(parts) != 3 {
+			continue
+		}
+		m := methods[parts[1]]
+		if m == nil {
+			m = &scopes{settings{}, map[string]settings{}, map[string]settings{}}
+			methods[parts[1]] = m
+		}
+		own := m.def
+		if r[2] != "default" {
+			in, id := m.stores, r[2]+"/"+r[3]
+			if r[2] == "websites" {
+				in = m.websites
+			}
+			if in[id] == nil {
+				in[id] = settings{}
+			}
+			own = in[id]
+		}
+		own[parts[2]] = r[1]
+	}
+	// judge lays a scope's own settings over the ones it inherits, and says
+	// whether the method is then active in live mode.
+	judge := func(inherited, own settings) (settings, bool) {
+		kv := settings{}
+		for k, v := range inherited {
+			kv[k] = v
+		}
+		for k, v := range own {
+			kv[k] = v
+		}
+		live, known := liveMode(kv)
+		return kv, known && live && yes(kv["active"])
+	}
+	var names []string
+	for name, m := range methods {
+		_, found := judge(nil, m.def)
+		parents := []settings{m.def}
+		for _, own := range m.websites {
+			kv, live := judge(m.def, own)
+			parents = append(parents, kv)
+			found = found || live
+		}
+		for _, own := range m.stores {
+			for _, parent := range parents {
+				if found {
+					break
+				}
+				_, found = judge(parent, own)
+			}
+		}
+		if found {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	return names
 }

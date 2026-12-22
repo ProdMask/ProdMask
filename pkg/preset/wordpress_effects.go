@@ -279,12 +279,12 @@ func (e *env) recipientSettings(prefixes []string) {
 			continue
 		}
 		// Names first, from the index alone; then the values of those rows.
-		rows, err := e.rows("SELECT option_name FROM "+sample.QuoteIdent(opts)+" WHERE option_name LIKE ? LIMIT 50", "%recipient%")
+		rows, err := e.rows("SELECT option_name FROM "+sample.QuoteIdent(opts)+" WHERE option_name LIKE ? LIMIT 500", "%recipient%")
 		if err != nil {
 			e.warn(fmt.Sprintf("could not read the recipient settings of %s", opts))
 			continue
 		}
-		atLeast = atLeast || len(rows) == 50
+		atLeast = atLeast || len(rows) == 500
 		var names []string
 		for _, r := range rows {
 			names = append(names, r[0])

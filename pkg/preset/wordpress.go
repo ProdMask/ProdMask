@@ -380,7 +380,7 @@ func (e *env) wooGateways(p string) {
 		return
 	}
 	rows, err := e.rows("SELECT option_name, LEFT(option_value, 65535) FROM "+sample.QuoteIdent(opts)+
-		" WHERE option_name LIKE ? ESCAPE '!' OR option_name = 'woocommerce-ppcp-settings' LIMIT 300",
+		" WHERE (option_name LIKE ? ESCAPE '!' OR option_name = 'woocommerce-ppcp-settings') AND ("+holdsLiveWord("option_value")+") LIMIT 300",
 		"woocommerce!_%!_settings")
 	if err != nil {
 		e.warn(fmt.Sprintf("could not read WooCommerce payment settings: %s", dbconn.ErrorText(err)))

@@ -161,3 +161,64 @@ func TestRenewals(t *testing.T) {
 		}
 	}
 }
+
+// TestMagentoScopes checks that a payment method is judged scope by scope, with
+// what each scope inherits, whatever order the settings come in.
+func TestMagentoScopes(t *testing.T) {
+	schema := schemaOf(map[string][]string{
+		"core_config_data": {"config_id", "scope", "scope_id", "path", "value"},
+		"eav_attribute":    {"attribute_id"},
+		"sales_order":      {"entity_id"},
+	})
+	set := func(scope, id, setting, value string) []string {
+		return []string{"payment/card/" + setting, value, scope, id}
+	}
+	for _, c := range []struct {
+		name string
+		rows [][]string
+		live bool
+	}{
+		{"live at the default scope, sandbox at a website", [][]string{
+			set("default", "0", "active", "1"), set("default", "0", "sandbox_flag", "0"), set("websites", "1", "sandbox_flag", "1")}, true},
+		{"sandbox at the default scope, live at a website", [][]string{
+			set("default", "0", "active", "1"), set("default", "0", "sandbox_flag", "1"), set("websites", "1", "sandbox_flag", "0")}, true},
+		{"one website in sandbox, one live", [][]string{
+			set("websites", "1", "active", "1"), set("websites", "1", "sandbox_flag", "1"),
+			set("websites", "2", "active", "1"), set("websites", "2", "sandbox_flag", "0")}, true},
+		{"off but live at the default scope, on in sandbox at a website", [][]string{
+			set("default", "0", "active", "0"), set("default", "0", "environment", "production"),
+			set("websites", "1", "active", "1"), set("websites", "1", "environment", "sandbox")}, false},
+		{"on at a website, live at a store view", [][]string{
+			set("websites", "1", "active", "1"), set("stores", "1", "sandbox_flag", "0")}, true},
+		{"live at a website, on at a store view", [][]string{
+			set("websites", "1", "sandbox_flag", "0"), set("stores", "1", "active", "1")}, true},
+		{"on at the default scope, live at a store view", [][]string{
+			set("default", "0", "active", "1"), set("stores", "1", "sandbox_flag", "0")}, true},
+		{"live at the default scope alone", [][]string{
+			set("default", "0", "active", "1"), set("default", "0", "sandbox_flag", "0")}, true},
+		{"live at a website alone", [][]string{
+			set("websites", "1", "active", "1"), set("websites", "1", "sandbox_flag", "0")}, true},
+		{"live at a store view alone", [][]string{
+			set("stores", "1", "active", "1"), set("stores", "1", "sandbox_flag", "0")}, true},
+		{"live at a scope of another name alone", [][]string{
+			set("groups", "1", "active", "1"), set("groups", "1", "sandbox_flag", "0")}, true},
+	} {
+		want := []string{}
+		if c.live {
+			want = append(want, "payment/card")
+		}
+		backwards := slices.Clone(c.rows)
+		slices.Reverse(backwards)
+		for order, rows := range map[string][][]string{"in order": c.rows, "backwards": backwards} {
+			got := []string{}
+			for _, se := range detectOn(t, schema, answer{text: "path LIKE 'payment/%'", rows: rows}).SideEffects {
+				if se.Label == "take live payments" {
+					got = append(got, se.Item)
+				}
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("%s, rows %s: live methods %q, want %q", c.name, order, got, want)
+			}
+		}
+	}
+}

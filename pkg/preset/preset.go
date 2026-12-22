@@ -286,16 +286,30 @@ func Safe(s string) string {
 	return "(unnamed)"
 }
 
+// The settings liveMode reads: the ones that are on in test mode, then the ones
+// that name the mode. Each holds one of liveWords, so a statement that asks only
+// for the rows with such a word leaves out no row liveMode can use.
+var (
+	testSettings = []string{"testmode", "test_mode", "sandbox", "sandbox_on", "sandbox_flag", "is_sandbox",
+		"sandbox_mode", "is_test_mode", "demo_mode"}
+	modeSettings = []string{"environment", "mode", "account_mode", "api_mode", "stripe_mode"}
+	liveWords    = []string{"mode", "sandbox", "environment"}
+)
+
+// holdsLiveWord is the SQL condition that a column holds one of liveWords.
+func holdsLiveWord(column string) string {
+	return column + " LIKE '%" + strings.Join(liveWords, "%' OR "+column+" LIKE '%") + "%'"
+}
+
 // liveMode reads the usual payment gateway settings. known is false when
 // none of them is present.
 func liveMode(kv map[string]string) (live, known bool) {
-	for _, k := range []string{"testmode", "test_mode", "sandbox", "sandbox_on", "sandbox_flag", "is_sandbox",
-		"sandbox_mode", "is_test_mode", "demo_mode"} {
+	for _, k := range testSettings {
 		if v, ok := kv[k]; ok {
 			return !yes(v), true
 		}
 	}
-	for _, k := range []string{"environment", "mode", "account_mode", "api_mode", "stripe_mode"} {
+	for _, k := range modeSettings {
 		if v, ok := kv[k]; ok {
 			switch strings.ToLower(strings.TrimSpace(v)) {
 			case "live", "production", "prod":
