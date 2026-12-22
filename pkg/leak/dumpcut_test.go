@@ -271,3 +271,15 @@ func TestCompareDumpCutShortPastTheCap(t *testing.T) {
 		}
 	}
 }
+
+// --fail-except "the rest of the dump" is no mistake in a check of a dump, whole
+// or not. A check of a live server warns when it covers nothing there.
+func TestExceptRestOfDump(t *testing.T) {
+	for dump, want := range map[bool][]string{true: nil, false: {"--fail-except value 1 matches no column in the hash file"}} {
+		res := &model.LeakResult{}
+		applyExcept(res, []string{"The rest of the dump"}, dump)
+		if !slices.Equal(res.Warnings, want) {
+			t.Errorf("a check of a dump: %v; warned %q, want %q", dump, res.Warnings, want)
+		}
+	}
+}

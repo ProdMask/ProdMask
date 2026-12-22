@@ -266,7 +266,7 @@ func CompareDump(ctx context.Context, r io.Reader, f *File, key Key, opts Compar
 		fillOdds(c)
 		c.Line = report.LeakLineDump(*c)
 	}
-	applyExcept(res, opts.FailExcept)
+	applyExcept(res, opts.FailExcept, true)
 	res.Allowed = model.LeakAllowed{Domains: domains, Addresses: addresses, ValuesSkipped: f.ValuesSkipped + d.ex.skipped}
 	summarize(res, time.Since(start))
 

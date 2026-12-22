@@ -221,7 +221,7 @@ func TestLeakStatus(t *testing.T) {
 		if c.threshold != model.SeverityNone {
 			failOn = c.threshold.String()
 		}
-		if got := leakStatus(&b, c.res, c.threshold, failOn); got != c.code {
+		if got := leakStatus(&b, c.res, c.threshold, failOn, false); got != c.code {
 			t.Errorf("%s: status %d, want %d\n%s", c.name, got, c.code, b.String())
 		}
 		for _, l := range c.lines {

@@ -158,7 +158,7 @@ func Compare(ctx context.Context, sess *dbconn.Session, f *File, key Key, opts C
 		fillOdds(c)
 		c.Line = report.LeakLine(*c)
 	}
-	applyExcept(res, opts.FailExcept)
+	applyExcept(res, opts.FailExcept, false)
 	res.Allowed = model.LeakAllowed{Domains: domains, Addresses: addresses, ValuesSkipped: f.ValuesSkipped + ex.skipped}
 	summarize(res, time.Since(start))
 	return res, nil
@@ -374,10 +374,11 @@ func countFound(s *subject) int {
 
 // applyExcept marks what --fail-except covers, and warns of a value that
 // covers nothing, by its position: a value may be a secret typed in the wrong
-// place.
-func applyExcept(res *model.LeakResult, except []string) {
+// place. In a check of a dump, model.RestOfDump covers what that dump may lack,
+// so it is no mistake when the dump is whole.
+func applyExcept(res *model.LeakResult, except []string, dump bool) {
 	for i, e := range except {
-		used := false
+		used := dump && model.LeakExcept(e, model.RestOfDump)
 		for j := range res.Columns {
 			if model.LeakExcept(e, res.Columns[j].Location()) {
 				res.Columns[j].Excepted = true

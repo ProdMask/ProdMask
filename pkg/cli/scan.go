@@ -311,14 +311,22 @@ func scanStatus(stderr io.Writer, res *model.Result, threshold model.Severity, f
 		fmt.Fprintln(stderr, line)
 		return ExitError
 	}
-	if res.Dump != nil && res.Dump.CutShort {
-		if !cutOK {
-			fmt.Fprintf(stderr, "prodmask: the dump looks cut short, so the check at --fail-on %s is incomplete and the gate fails: see the report. For a file cut on purpose, such as one piece of a split dump, add --fail-except %q.\n", failOn, model.RestOfDump)
-			return ExitError
-		}
-		fmt.Fprintf(stderr, "prodmask: the dump looks cut short, so the check at --fail-on %s covers only what the file holds: see the report.\n", failOn)
+	return cutShortStatus(stderr, res.Dump, failOn, cutOK)
+}
+
+// cutShortStatus is the last check of scan's gate and of compare's: a dump that
+// looks cut short isn't the whole one that was meant, so it fails, unless
+// --fail-except accepts the cut.
+func cutShortStatus(stderr io.Writer, d *model.DumpInfo, failOn string, cutOK bool) int {
+	if d == nil || !d.CutShort {
+		return ExitOK
 	}
-	return ExitOK
+	if cutOK {
+		fmt.Fprintf(stderr, "prodmask: the dump looks cut short, so the check at --fail-on %s covers only what the file holds: see the report.\n", failOn)
+		return ExitOK
+	}
+	fmt.Fprintf(stderr, "prodmask: the dump looks cut short, so the check at --fail-on %s is incomplete and the gate fails: see the report. For a file cut on purpose, such as one piece of a split dump, add --fail-except %q.\n", failOn, model.RestOfDump)
+	return ExitError
 }
 
 // unfinishedLine says how many tables and platform reads that could hide a
