@@ -22,7 +22,8 @@ type fakeDriver struct {
 	mu        sync.Mutex
 	log       []string
 	connects  int
-	failFirst bool // the first Connect fails with driver.ErrBadConn
+	failFirst bool  // the first Connect fails with driver.ErrBadConn
+	err       error // what a statement gets with neither "fail" nor "badconn" in it
 }
 
 func (d *fakeDriver) note(s string) {
@@ -70,7 +71,7 @@ func (c *fakeConn) answer(kind, q string, args int) error {
 	if strings.Contains(q, "fail") {
 		return errFake
 	}
-	return nil
+	return c.f.err
 }
 
 func (c *fakeConn) Prepare(q string) (driver.Stmt, error) {

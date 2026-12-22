@@ -6,6 +6,7 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -214,5 +215,52 @@ func TestSnapshotNeverReconnects(t *testing.T) {
 	}
 	if err := s.Close(); err != nil {
 		t.Errorf("Close: %v", err)
+	}
+}
+
+// TestSnapshotLiftsRowLimit opens snapshots whose connection starts with a
+// row limit, as a server can give one to every connection. One that cuts
+// reads is lifted, the server's default stays, and a read without a LIMIT
+// returns the whole table.
+func TestSnapshotLiftsRowLimit(t *testing.T) {
+	admin, cfg := snapshotServer(t)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	const db = "prodmask_fixture_rowlimit"
+	t.Cleanup(func() { admin.ExecContext(context.Background(), "DROP DATABASE IF EXISTS "+db) })
+	execAll(ctx, t, admin,
+		"DROP DATABASE IF EXISTS "+db, "CREATE DATABASE "+db,
+		"CREATE TABLE "+db+".t (id INT AUTO_INCREMENT PRIMARY KEY)",
+		"INSERT INTO "+db+".t VALUES (NULL)"+strings.Repeat(", (NULL)", 19))
+	cfg = cfg.Clone()
+	cfg.DBName = db
+	for _, c := range []struct{ limit, want string }{
+		{"5", noRowLimit},
+		{"18446744073709551615", "18446744073709551615"},
+	} {
+		cfg.Params = map[string]string{"sql_select_limit": c.limit}
+		s, err := OpenSnapshot(ctx, cfg, SnapshotOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Closed before the database is dropped, which waits for the snapshot.
+		defer s.Close()
+
+		var got string
+		if err := s.QueryRowContext(ctx, "SELECT @@SESSION.sql_select_limit").Scan(&got); err != nil || got != c.want {
+			t.Errorf("a limit of %s: the snapshot has %q, want %s: %v", c.limit, got, c.want, err)
+		}
+		rows, err := s.QueryContext(ctx, "SELECT id FROM t")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		n := 0
+		for rows.Next() {
+			n++
+		}
+		if err := rows.Err(); err != nil || n != 20 {
+			t.Errorf("a limit of %s: read %d rows, want all 20: %v", c.limit, n, err)
+		}
 	}
 }
