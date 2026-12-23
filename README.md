@@ -11,7 +11,7 @@ Find personal data, live API/payment keys, and active emails, webhooks, or sched
 
 Single Go binary · 1 direct dependency (`go-sql-driver/mysql`) · Apache-2.0 · Zero telemetry · Reports never hold sampled values.
 
-![A terminal recording of prodmask scan on the fake shop: the summary, what staging could do to real people, and the findings by table](https://raw.githubusercontent.com/ProdMask/ProdMask/main/docs/demo.gif)
+![A terminal demo in two tabs: prodmask scan on the fake shop, with its findings by table and what staging could do to real people, and prodmask mcp, which answers a query with tokens in place of personal data and refuses an UPDATE](https://raw.githubusercontent.com/ProdMask/ProdMask/main/docs/demo.gif)
 
 ## What is included
 
