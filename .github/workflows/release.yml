@@ -4,8 +4,9 @@ name: release
 # MySQL (test.yml). Only once they pass does the release job test the code
 # again with the Go it builds with, build prodmask for Linux, macOS and
 # Windows (amd64 and arm64), publish the archives with a checksums.txt to
-# GitHub Releases, and push the image ghcr.io/prodmask/prodmask. check-image
-# then runs the new image on both processors.
+# GitHub Releases, and push the image ghcr.io/prodmask/prodmask. attest then
+# signs the archives' checksums, and check-image runs the new image on both
+# processors.
 on:
   push:
     tags: ["v*"]
@@ -29,6 +30,7 @@ jobs:
       packages: write # the image on GHCR
     outputs:
       version: ${{ steps.version.outputs.version }}
+      checksums: ${{ steps.checksums.outputs.checksums }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -64,6 +66,32 @@ jobs:
       - name: Pass the version to check-image
         id: version
         run: echo "version=${GITHUB_REF_NAME#v}" >>"$GITHUB_OUTPUT"
+      - name: Pass the checksums to attest
+        id: checksums
+        run: |
+          {
+            echo 'checksums<<END'
+            cat dist/checksums.txt
+            echo END
+          } >>"$GITHUB_OUTPUT"
+
+  # Signs a statement that this workflow, at this commit, built the archives
+  # with these checksums. gh attestation verify checks a download against it.
+  # It has a job of its own so that no step that builds the release can sign.
+  attest:
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write # the certificate it signs with
+      attestations: write # the signed statement, kept with the repository
+    steps:
+      - name: Write checksums.txt
+        env:
+          CHECKSUMS: ${{ needs.release.outputs.checksums }}
+        run: printf '%s\n' "$CHECKSUMS" >checksums.txt
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-checksums: checksums.txt
 
   # Pulls the new image on both processors and scans the fake shop with it. It
   # lives here because a release made with GITHUB_TOKEN starts no other
