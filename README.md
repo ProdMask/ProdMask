@@ -103,6 +103,18 @@ Requires Go 1.27 or later. The sole direct dependency is `github.com/go-sql-driv
 go install github.com/ProdMask/ProdMask/cmd/prodmask@latest
 ```
 
+### Install script (Linux and macOS)
+
+Download the script, read it, then run it:
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/ProdMask/ProdMask/main/install.sh
+less install.sh
+sh install.sh
+```
+
+It puts the newest release into `~/.local/bin`, without `sudo`, and only if the archive matches the release's `checksums.txt`. `--version` picks another release, and `--dir` another folder.
+
 ### Prebuilt binaries (Linux, macOS, Windows; amd64 & arm64)
 
 1. Download the archive for your platform and `checksums.txt` from the [releases page](https://github.com/ProdMask/ProdMask/releases).

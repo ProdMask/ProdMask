@@ -39,6 +39,6 @@ go vet ./...
 go test ./...
 ```
 
-If you change `action.yml` or `.github/action/`, also run `bash .github/action/test.sh`. It prints nothing when every check passes.
+If you change `action.yml` or `.github/action/`, also run `bash .github/action/test.sh`. For `install.sh`, run `sh .github/install-test.sh`. Each prints nothing when every check passes.
 
 If you change `prodmask mcp`, also run its client test, a module of its own, with `PRODMASK_TEST_DSN` set: `cd tests/mcpclient && go test ./...`.

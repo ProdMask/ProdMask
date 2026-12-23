@@ -135,7 +135,7 @@ jobs:
         run: docker compose down -v
 
   # The action in action.yml: its unit tests, and its install of a release on
-  # every hosted runner the README names.
+  # every hosted runner the README names. Then install.sh, on Linux and macOS.
   action-install:
     name: action install (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -189,6 +189,27 @@ jobs:
           if [ "$RUNNER_OS" = Windows ]; then
             [[ $REPORT =~ ^[A-Za-z]:\\ ]]
           fi
+      - name: Test install.sh
+        if: runner.os != 'Windows'
+        run: sh .github/install-test.sh
+      # A release named by its version, then the newest over it.
+      - name: Install with install.sh
+        if: runner.os != 'Windows'
+        run: |
+          sh install.sh --version "$PM_CI_RELEASE" --dir "$RUNNER_TEMP/bin"
+          test "$("$RUNNER_TEMP/bin/prodmask" version)" = "prodmask ${PM_CI_RELEASE#v}"
+          sh install.sh --dir "$RUNNER_TEMP/bin"
+          "$RUNNER_TEMP/bin/prodmask" version | grep -Ex 'prodmask [0-9]+\.[0-9]+\.[0-9]+'
+      # A plain Debian server has wget and no curl.
+      - name: Install with install.sh and wget
+        if: runner.os == 'Linux'
+        run: |
+          mkdir "$RUNNER_TEMP/tools"
+          for t in cat chmod cut grep gzip mkdir mktemp mv rm sha256sum tail tar uname wget; do
+            ln -s "$(command -v "$t")" "$RUNNER_TEMP/tools/"
+          done
+          PATH="$RUNNER_TEMP/tools" /bin/sh install.sh --dir "$RUNNER_TEMP/wget"
+          "$RUNNER_TEMP/wget/prodmask" version
 
   # The action on the fake shop: it passes with fail-on none and fails with
   # fail-on high, after writing the summary.
