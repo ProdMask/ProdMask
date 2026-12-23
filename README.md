@@ -17,7 +17,8 @@ Single Go binary · 1 direct dependency (`go-sql-driver/mysql`) · Apache-2.0 ·
 
 | Command | What it does |
 | --- | --- |
-| `prodmask scan` | Audits a live MySQL/MariaDB database or offline SQL dump for PII, secrets, and live side effects (payments, mailers, webhooks, cron/queues). |
+| `prodmask scan` | Audits a live MySQL/MariaDB database for PII, secrets, and live side effects (payments, mailers, webhooks, cron/queues). |
+| `prodmask scan --dump` | Audits a SQL dump file, plain or gzip, for PII and secrets. It needs no database server, and it doesn't check live side effects. |
 | `prodmask mcp` | Runs a local stdio MCP server so AI coding agents can inspect a database read-only with PII and secrets tokenized on the fly. |
 | `prodmask leak-check` | Checks whether an existing staging database or masked dump still holds sampled real customer values from production, using keyed hashes. |
 | `prodmask evidence verify` | Verifies cryptographically signed evidence reports produced by ProdMask Pro. |
