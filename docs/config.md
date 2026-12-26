@@ -121,6 +121,8 @@ The starter config writes one entry per table that needs a rule:
   - `rows:` masks for some rows only, each with a `where` condition;
   - `name:` a rule for the key's own name, when the name holds personal data.
 
+In a key/value table each key's rule decides its value. A rule for the value column itself, such as `meta_value` under `columns:` or the pattern `wp_usermeta.meta_value`, decides nothing there, and neither does one for the key column. Write the rule for the keys under `rules:`: `wp_usermeta[billing_phone]` for one, `wp_usermeta[*]` for every key the scan shows.
+
 A `rows:` rule replaces the mask above it in the rows its condition matches:
 
 ```yaml
@@ -151,7 +153,7 @@ Pro adds two keys under a table:
 
 ### Keys the scan doesn't show
 
-A key name can itself be personal data. The scan hides a key that's shaped like data: an email address, an IP address, a UUID, a hash, a long token, a number of four digits or more, or any character but letters, digits, spaces and `_.:/-`. In a key/value table such a key shows as `(key hidden)`, and the starter config gets a comment saying what such keys hold, but no rule, since it can't name them without printing them. Inside a stored value it shows as `*`, or as `[]` for a number, the forms a rule's path uses for such keys. Where only part of a key looks like data, that part shows as `*`, as in `um_email_as_username_*`. You can still write a rule for a key you know by its exact name: Pro matches it without printing it.
+A key name can itself be personal data. The scan hides a key that's shaped like data: an email address, an IP address, a UUID, a hash, a long token, a number of four digits or more, or any character but the letters a to z, digits, spaces and `_.:/-`. In a key/value table such a key shows as `(key hidden)`, and the starter config gets a comment saying what such keys hold, but no rule, since it can't name them without printing them. Inside a stored value it shows as `*`, or as `[]` for a number, the forms a rule's path uses for such keys. Where only part of a key looks like data, that part shows as `*`, as in `um_email_as_username_*`. You can still write a rule for a key you know by its exact name: Pro matches it without printing it. A pattern with a `*` passes by a key that shows as `(key hidden)`, whatever its rule: `wp_options[acme_lead_*]` doesn't reach a key `acme_lead_müller`.
 
 Inside a stored value, keys can also hide by their siblings. Where two or more keys at one level each hold a finding at the same field, as in a map keyed by logins, `{"jsmith": {"email": …}, "adoe": {"email": …}}`, the keys read as records about people and show as `(key hidden)`, as in `(key hidden).email`. A key shaped like data counts as one of the two, though it already shows as `*`, or with one as in `user_*`: beside an email address, a name with a space or `user_10234`, the login `jsmith` hides. A whole number doesn't count, since the items of a list read the same. A key at that level whose own value holds a finding hides too. The scan decides over a column's sampled rows together, so a map with one login per row hides as well. A key that reads as a label counts toward its level but keeps its name: every word of it is a field word, such as `email`, `address` or `billing`, a word for a part of a record, such as `home`, `work`, `sender` or `recipient`, or a number, with at least one word from those lists, as in `billing_address_2` or `reply_to`. Where keys hide, the scan keeps one finding per path and kind of data, the strongest, and its reasons say how many keys it stands for at the outermost level that hides them, so a column can have fewer findings. No rule can name a key hidden this way, unlike `*`: the starter config writes a note in place of the rules, saying how many paths it found and what they hold, and `prodmask mcp` replaces such keys in the rows it returns. For that it goes by every finding inside a column's values, or a key's in a key/value table, where a report lists at most 25. A view isn't sampled, so there it goes by the rows it returns.
 
@@ -179,7 +181,7 @@ Pro gives every row a class, and the class decides what the copy does with value
 | config | as content |
 | transient | the copy has no rows |
 
-Numbers, dates, enums and key columns are kept in every class, unless a rule says otherwise.
+Numbers, dates, enums and key columns are kept in every class, unless a rule says otherwise. So a phone number stored as a number, or a date of birth, stays as it is unless a rule names the column or the scan finds it by its column's name, and the scan knows column names mostly in English.
 
 **WordPress** comes with its classes:
 
@@ -319,7 +321,7 @@ keep: [ "wp_options[my_theme_layout]" ]
 public: [ "wp_my_reviews.author_name" ]
 ```
 
-- `rules:` gives a mask to every column, key or path a pattern matches.
+- `rules:` gives a mask to every column, key or path a pattern matches. Two cases to know: a key of a key/value table that shows as `(key hidden)` takes only a rule that names it exactly ([Keys the scan doesn't show](#keys-the-scan-doesnt-show)), and the key column and the value column of a key/value table take none, since each key's rule decides there ([tables](#tables)). A rule for a path covers a text or a number at exactly that path, not what lies below it. Only a path of eight parts, where the scan's paths end, covers all that lies below it. A rule for the whole column or key covers everything in it.
 - `keep:` keeps values as they are. Kept text is still checked for secrets and for the customer details Pro looks for. A secret, a password hash, a payment token or session data is never kept in customer rows, whatever a rule says.
 - `public:` marks values the live site shows, which get generated values that link to nothing else.
 
