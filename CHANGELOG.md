@@ -36,6 +36,8 @@ On Magento, live payments are now found for PayPal, Adyen, Mollie, Stripe and Bu
 
 On WordPress, scheduled backups, and the other scheduled jobs a report names, are now found however long the `cron` option is. Until now a scan judged its first 65,535 characters, and at most 5,000 values. A `--fail-on` gate that passed may fail.
 
+On Magento, a report now says when email is off by default but on for a website or a store view, and counts queued emails of invoices, shipments and credit memos beside those of orders. A `--fail-on` gate that passed may fail.
+
 A column named for a country, a region or a gender no longer gets `keep` in the starter config where its values are more than that, such as addresses: at least one in twenty is longer than any country's name, or has three words or more in a row with a number among them. It's now a low-confidence match, with a note that says so. Until now the name was enough for a low finding, so a gate at `--fail-on low` that failed on one may pass.
 
 A serialized value whose text was changed without its length, as a search and replace in a dump does, could make the scan show a stored value as a field's name, in a report and in the starter config. It took a length that ends exactly at a later string's end. The scan now stops reading a value at such a string. It stops at a text that looks like a piece of serialized data too, so where a value holds one, findings in it and in what follows it can go away, and a `--fail-on` gate that failed for one of them may pass.

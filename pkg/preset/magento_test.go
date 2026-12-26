@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/ProdMask/ProdMask/pkg/model"
 )
 
 // magentoShop adds the tables that say Magento, under a prefix.
@@ -151,6 +153,68 @@ func TestPaymentModes(t *testing.T) {
 		if !slices.Equal(warnings, want) {
 			t.Errorf("%s: warnings %q, want %q", c.name, warnings, want)
 		}
+	}
+}
+
+// TestMagentoMail checks the mail switch at every scope, and the queued mails of
+// each kind that Magento's cron sends.
+func TestMagentoMail(t *testing.T) {
+	tables := magentoShop("", map[string][]string{})
+	for _, name := range []string{"sales_invoice", "sales_shipment", "sales_creditmemo"} {
+		tables[name] = []string{"entity_id", "send_email", "email_sent"}
+	}
+	schema := schemaOf(tables)
+	const (
+		on    = "Email sending is on (system/smtp/disable is not set)"
+		there = "Email sending is on for some websites or store views (system/smtp/disable is 0 there)"
+	)
+	for _, c := range []struct {
+		name string
+		rows [][]string // value and scope
+		lead string
+	}{
+		{"never set", nil, on},
+		{"on", [][]string{{"0", "default"}}, on},
+		{"off", [][]string{{"1", "default"}}, ""},
+		{"off at a website alone", [][]string{{"1", "websites"}}, on},
+		{"off, and on at a store view", [][]string{{"1", "default"}, {"0", "stores"}}, there},
+		{"off, on at a website, and off at its store view", [][]string{{"1", "default"}, {"0", "websites"}, {"1", "stores"}}, there},
+		{"off everywhere", [][]string{{"1", "default"}, {"1", "websites"}, {"1", "stores"}}, ""},
+		{"on at a store view alone", [][]string{{"0", "stores"}}, on},
+	} {
+		lead := ""
+		for _, se := range detectOn(t, schema, answer{text: "FROM `core_config_data` WHERE path = ?", rows: c.rows}).SideEffects {
+			if se.Item == "system/smtp/disable" {
+				lead = se.Lead
+			}
+		}
+		if lead != c.lead {
+			t.Errorf("%s: %q, want %q", c.name, lead, c.lead)
+		}
+	}
+	res := detectOn(t, schema, answer{text: "FROM `core_config_data` WHERE path = ?", err: errTimedOut})
+	if slices.ContainsFunc(res.SideEffects, func(se model.SideEffect) bool { return se.Item == "system/smtp/disable" }) ||
+		!slices.Contains(res.Warnings, "could not read Magento's email setting: timed out") {
+		t.Errorf("a failed read of the switch: side effects %+v and warnings %q", res.SideEffects, res.Warnings)
+	}
+	queued := func(table, n string) answer {
+		return answer{text: "FROM `" + table + "` WHERE send_email = 1 AND email_sent IS NULL", rows: [][]string{{n}}}
+	}
+	var got []string
+	for _, se := range detectOn(t, schema, queued("sales_order", "4"), queued("sales_invoice", "3"), queued("sales_shipment", "2"), queued("sales_creditmemo", "1")).SideEffects {
+		if se.Label == "email customers" {
+			got = append(got, se.Table+": "+se.Lead+" "+se.Fix)
+		}
+	}
+	// The text for orders is a released one, by which other tools find the check.
+	const (
+		sends  = " emails are queued; with asynchronous sending, staging cron would send them to customers Set send_email = 0 on unsent "
+		orders = sends + "orders in the copy"
+		others = sends + "invoices, shipments and credit memos in the copy"
+	)
+	if want := []string{"sales_order: 4 order" + orders, "sales_invoice: 3 invoice" + others, "sales_shipment: 2 shipment" + others,
+		"sales_creditmemo: 1 credit memo email is queued; with asynchronous sending, staging cron would send it to the customer Set send_email = 0 on unsent invoices, shipments and credit memos in the copy"}; !slices.Equal(got, want) {
+		t.Errorf("queued mails %q, want %q", got, want)
 	}
 }
 

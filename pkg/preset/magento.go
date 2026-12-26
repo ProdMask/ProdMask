@@ -201,32 +201,63 @@ func firstFive(names []string) string {
 
 func (e *env) magentoEmail(p string) {
 	cfg := p + "core_config_data"
-	opts, err := e.rows(model.SeverityMedium, "SELECT value FROM "+sample.QuoteIdent(cfg)+" WHERE path = ? AND scope = 'default'", "system/smtp/disable")
-	if err == nil && (len(opts) == 0 || !yes(opts[0][0])) {
+	rows, err := e.rows(model.SeverityMedium, "SELECT value, scope FROM "+sample.QuoteIdent(cfg)+" WHERE path = ?", "system/smtp/disable")
+	if err != nil {
+		e.warn(fmt.Sprintf("could not read Magento's email setting: %s", dbconn.ErrorText(err)))
+	}
+	disabled, onAgain := false, false // at the default scope, and at another
+	for _, r := range rows {
+		if r[1] == "default" {
+			disabled = yes(r[0])
+		} else {
+			onAgain = onAgain || !yes(r[0])
+		}
+	}
+	if err == nil && (!disabled || onAgain) {
 		lead := "Email sending is on (system/smtp/disable is not set)"
+		if disabled {
+			lead = "Email sending is on for some websites or store views (system/smtp/disable is 0 there)"
+		}
 		e.sideEffect(model.SideEffect{
 			Platform: mg, Kind: "email", Label: "send email", Table: cfg, Item: "system/smtp/disable",
 			Severity: model.SeverityMedium, Lead: lead, Summary: lead,
 			Fix: "Set system/smtp/disable to 1 in the copy, or route mail to a catcher such as Mailpit",
 		})
-	} else if err != nil {
-		e.warn(fmt.Sprintf("could not read Magento's email setting: %s", dbconn.ErrorText(err)))
 	}
-	orders := p + "sales_order"
-	if e.has(orders, "send_email", "email_sent") {
-		n, err := e.count(model.SeverityHigh, "SELECT COUNT(*) FROM "+sample.QuoteIdent(orders)+" WHERE send_email = 1 AND email_sent IS NULL")
-		if err != nil {
-			e.warn(fmt.Sprintf("could not count queued order emails: %s", dbconn.ErrorText(err)))
-		} else if n > 0 {
-			// The whole sentence: "with asynchronous sending" says when they go.
-			lead := fmt.Sprintf("%d order emails are queued; with asynchronous sending, staging cron would send them to customers", n)
+	if n, lead := e.queuedMails(p+"sales_order", "order"); n > 0 {
+		e.sideEffect(model.SideEffect{
+			Platform: mg, Kind: "email", Label: "email customers", Table: p + "sales_order", Severity: model.SeverityHigh,
+			Count: n, Lead: lead, Summary: lead,
+			Fix: "Set send_email = 0 on unsent orders in the copy",
+		})
+	}
+	for _, q := range [][2]string{{"sales_invoice", "invoice"}, {"sales_shipment", "shipment"}, {"sales_creditmemo", "credit memo"}} {
+		if n, lead := e.queuedMails(p+q[0], q[1]); n > 0 {
 			e.sideEffect(model.SideEffect{
-				Platform: mg, Kind: "email", Label: "email customers", Table: orders, Severity: model.SeverityHigh,
+				Platform: mg, Kind: "email", Label: "email customers", Table: p + q[0], Severity: model.SeverityHigh,
 				Count: n, Lead: lead, Summary: lead,
-				Fix: "Set send_email = 0 on unsent orders in the copy",
+				Fix: "Set send_email = 0 on unsent invoices, shipments and credit memos in the copy",
 			})
 		}
 	}
+}
+
+// queuedMails counts the emails that a table of orders, invoices, shipments or
+// credit memos still has to send, and says so in a whole sentence, since "with
+// asynchronous sending" says when they go.
+func (e *env) queuedMails(table, mail string) (int64, string) {
+	if !e.has(table, "send_email", "email_sent") {
+		return 0, ""
+	}
+	n, err := e.count(model.SeverityHigh, "SELECT COUNT(*) FROM "+sample.QuoteIdent(table)+" WHERE send_email = 1 AND email_sent IS NULL")
+	if err != nil {
+		e.warn(fmt.Sprintf("could not count queued %s emails: %s", mail, dbconn.ErrorText(err)))
+		return 0, ""
+	}
+	if n == 1 {
+		return n, "1 " + mail + " email is queued; with asynchronous sending, staging cron would send it to the customer"
+	}
+	return n, fmt.Sprintf("%d %s emails are queued; with asynchronous sending, staging cron would send them to customers", n, mail)
 }
 
 func (e *env) magentoCron(p string) {

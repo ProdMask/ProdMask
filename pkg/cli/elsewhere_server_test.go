@@ -63,6 +63,12 @@ func TestScanFindsWhatStandsElsewhere(t *testing.T) {
 		{"paypal_no_flag", append(magentoTables(""), config("", "payment/payflowpro/active", "1")), pays("payment/payflowpro")},
 		{"adyen", append(magentoTables(""), config("", "payment/adyen_cc/active", "1", "payment/adyen_abstract/demo_mode", "0")), pays("payment/adyen_abstract")},
 		{"mollie", append(magentoTables(""), config("", "payment/mollie_general/enabled", "1", "payment/mollie_general/type", "live")), pays("payment/mollie_general")},
+		{"queued_invoice", append(magentoTables(""),
+			"CREATE TABLE sales_invoice (entity_id INT NOT NULL PRIMARY KEY, send_email SMALLINT, email_sent SMALLINT)",
+			"INSERT INTO sales_invoice VALUES (1, 1, NULL), (2, 1, 1), (3, 0, NULL)"), effect{Label: "email customers", Severity: "high", Count: 1}},
+		{"mail_at_a_store", append(magentoTables(""), config("", "system/smtp/disable", "1"),
+			"INSERT INTO core_config_data (scope, scope_id, path, value) VALUES ('stores', 1, 'system/smtp/disable', '0')"),
+			effect{Label: "send email", Item: "system/smtp/disable", Severity: "medium"}},
 		{"buckaroo", append(magentoTables(""), config("", "buckaroo_magento2/account/active", "1", "payment/buckaroo_magento2_ideal/active", "2")), pays("payment/buckaroo_magento2_ideal")},
 		{"on_as_2", append(magentoTables(""), config("", "payment/zz_card/active", "2", "payment/zz_card/sandbox_flag", "0")), pays("payment/zz_card")},
 	} {

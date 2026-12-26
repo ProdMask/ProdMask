@@ -341,6 +341,7 @@ func TestFailedReads(t *testing.T) {
 			"eav_entity_type":         {"entity_type_id", "entity_type_code"},
 			"customer_entity_varchar": {"attribute_id", "value"},
 			"sales_order":             {"entity_id", "send_email", "email_sent"},
+			"sales_invoice":           {"entity_id", "send_email", "email_sent"},
 			"store":                   {"store_id"},
 			"cron_schedule":           {"job_code", "status"},
 		}, nil, []answer{
@@ -348,13 +349,14 @@ func TestFailedReads(t *testing.T) {
 			{text: "path LIKE 'payment/%'", rows: [][]string{{"payment/card/active", "1", "default", "0"}, {"payment/card/sandbox_flag", "0", "default", "0"}}},
 			{text: "send_email = 1", rows: [][]string{{"4"}}},
 			{text: "SELECT COUNT(*) FROM `cron_schedule`", rows: [][]string{{"6"}}},
-		}, 4, []read{
+		}, 5, []read{
 			{"FROM `store`", none, ""},
 			{"attribute_code", critical, "could not read Magento attribute codes: timed out"},
 			{"OR path IN ('paypal/wpp/sandbox_flag', 'payment/mollie_general/enabled', 'payment/mollie_general/type', 'buckaroo_magento2/account/active') LIMIT", high,
 				"could not read Magento payment settings: timed out"},
-			{"system/smtp/disable", medium, "could not read Magento's email setting: timed out"},
-			{"send_email = 1", high, "could not count queued order emails: timed out"},
+			{"WHERE path = ? system/smtp/disable", medium, "could not read Magento's email setting: timed out"},
+			{"FROM `sales_order` WHERE send_email = 1", high, "could not count queued order emails: timed out"},
+			{"FROM `sales_invoice` WHERE send_email = 1", high, "could not count queued invoice emails: timed out"},
 			{"SELECT COUNT(*) FROM `cron_schedule`", medium, "could not count pending cron jobs: timed out"},
 			{"ORDER BY COUNT(*) DESC, job_code LIMIT 5", none, ""},
 		}},
