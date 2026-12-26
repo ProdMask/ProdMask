@@ -9,20 +9,21 @@ import (
 // The notes hashUnique adds to a mask it rewrites: the starter config's
 // comment shows them, so it says why the mask isn't the category's.
 const (
-	nullUniqueNote  = "hash, not null, since null would give every row of this NOT NULL unique column the same value"
-	emptyUniqueNote = "hash, not empty, since empty would give every row of this unique column the same value"
+	nullUniqueNote     = "hash, not null, since null would give every row of this NOT NULL unique column the same value"
+	emptyUniqueNote    = "hash, not empty, since empty would give every row of this unique column the same value"
+	passwordUniqueNote = "hash, not staging_password, since staging_password would give every row of this unique column the same password; the staging password won't log in here"
 )
 
 // hashUnique rewrites the masks that would give every row of a unique column
 // the same value, so a copy that follows them would fail on the second row:
 // null in a NOT NULL column, which writes the type's empty value there, and
-// empty in any. Where the column is part of the primary key or of a unique
-// index, prefix ones included, and holds text or bytes, the finding's mask
-// becomes hash, which keeps the values apart, with a note that says why;
-// its row masks are rewritten the same way. A key's finding is its value
-// column's. Findings about a path inside a value, or about keys' names,
-// are left alone, as are the parts of an index on an expression and
-// generated columns, whose values the server computes.
+// empty and staging_password in any. Where the column is part of the primary
+// key or of a unique index, prefix ones included, and holds text or bytes, the
+// finding's mask becomes hash, which keeps the values apart, with a note that
+// says why; its row masks are rewritten the same way. A key's finding is its
+// value column's. Findings about a path inside a value, or about keys' names,
+// are left alone, as are the parts of an index on an expression and generated
+// columns, whose values the server computes.
 func hashUnique(t *model.Table, findings []model.Finding) {
 	widths := uniqueWidths(t)
 	for i := range findings {
@@ -77,6 +78,8 @@ func clearingNote(c *model.Column, mask string) string {
 		return emptyUniqueNote
 	case mask == "null" && !c.Nullable:
 		return nullUniqueNote
+	case mask == "staging_password":
+		return passwordUniqueNote
 	}
 	return ""
 }

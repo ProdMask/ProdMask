@@ -356,7 +356,7 @@ func judgePassword(f *model.Finding, nm *NameMatch, tokens []string, p *Profile,
 			plain, p.NonEmpty))
 		if owner == pwOwn && !st.path && !st.setting && nm.Category == model.CatPasswordHash {
 			f.Note = appendNote(f.Note, "a copy hands out working passwords; this column stores plain text, "+
-				"so write the staging password as plain text too")
+				"so a staging password goes in as plain text too")
 			return true
 		}
 		f.Category, f.Mask = model.CatSecret, model.CatSecret.Info().Mask

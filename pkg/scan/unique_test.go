@@ -9,8 +9,8 @@ import (
 
 // A mask that would give every row of a unique column the same value
 // becomes hash, with a note that says why: null in a NOT NULL column of the
-// primary key or of a unique index, prefix ones included, and empty in any
-// such column, of text or bytes, row masks and findings limited by a Where
+// primary key or of a unique index, prefix ones included, and empty and
+// staging_password in any such column, of text or bytes, row masks and findings limited by a Where
 // included, and a key's finding on its value column. A nullable column's
 // null, columns of other types, generated columns, index parts on
 // expressions, paths and key names keep their masks.
@@ -56,6 +56,13 @@ func TestHashUnique(t *testing.T) {
 		{"a prefix index's null", accounts, model.Finding{Column: "secret", Mask: "null"}, masked{"hash", nullUniqueNote, nil}},
 		{"bytes", accounts, model.Finding{Column: "raw", Mask: "null"}, masked{"hash", nullUniqueNote, nil}},
 		{"an empty in a nullable column", accounts, model.Finding{Column: "nick", Mask: "empty"}, masked{"hash", emptyUniqueNote, nil}},
+		{"a password", accounts, model.Finding{Column: "token", Mask: "staging_password"}, masked{"hash", passwordUniqueNote, nil}},
+		{"a password in a nullable column of a unique index of two", accounts, model.Finding{Column: "nick", Mask: "staging_password"},
+			masked{"hash", passwordUniqueNote, nil}},
+		{"a key's password on a unique value column", settings, model.Finding{Column: "v", MetaKey: "password", Mask: "staging_password"},
+			masked{"hash", passwordUniqueNote, nil}},
+		{"a password for some rows", accounts, model.Finding{Column: "secret", Mask: "redact", RowMasks: []model.RowMask{{Where: where, Mask: "staging_password"}}},
+			masked{"redact", "", []model.RowMask{{Where: where, Mask: "hash", Note: passwordUniqueNote}}}},
 		{"row masks", accounts, model.Finding{Column: "secret", Mask: "redact", RowMasks: []model.RowMask{
 			{Where: where, Mask: "null", Note: "closed accounts"}, {Where: "status = 'open'", Mask: "empty"},
 			{Where: "status = 'new'", Mask: "fake_email"}}},
@@ -74,6 +81,8 @@ func TestHashUnique(t *testing.T) {
 		{"a generated column", accounts, model.Finding{Column: "lower_token", Mask: "null"}, masked{"null", "", nil}},
 		{"a column only an expression reads", accounts, model.Finding{Column: "note", Mask: "null"}, masked{"null", "", nil}},
 		{"a column of no unique index", accounts, model.Finding{Column: "plain", Mask: "empty"}, masked{"empty", "", nil}},
+		{"a password in a column of no unique index", accounts, model.Finding{Column: "plain", Mask: "staging_password"},
+			masked{"staging_password", "", nil}},
 		{"a path", accounts, model.Finding{Column: "secret", Path: "a.b", Mask: "null"}, masked{"null", "", nil}},
 		{"a path in a key's values", settings, model.Finding{Column: "v", MetaKey: "api_token", Path: "a.b", Mask: "null"},
 			masked{"null", "", nil}},

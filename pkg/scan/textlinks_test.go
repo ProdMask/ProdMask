@@ -26,6 +26,7 @@ func TestMatchTextLinks(t *testing.T) {
 		"name":     {Category: model.CatPersonName, Severity: model.SeverityMedium, Mask: "fake_name"},
 		"city":     {Category: model.CatCity, Severity: model.SeverityMedium, Mask: "fake_city"},
 		"country":  {Category: model.CatCountry, Severity: model.SeverityLow, Mask: "keep"},
+		"password": {Category: model.CatPasswordHash, Severity: model.SeverityHigh, Mask: "staging_password"},
 		"some": {Category: model.CatUsername, Severity: model.SeverityMedium, Mask: "fake_username",
 			RowMasks: []model.RowMask{{Where: "kind = 1", Mask: "null"}}},
 	}
@@ -71,6 +72,10 @@ func TestMatchTextLinks(t *testing.T) {
 			"calls.token=secret", "calls.token hash"},
 		{"a key at the child of two that can't be emptied", "calls.token -> clients.token; calls.token -> bots.token", "clients.token=key bots.token=key",
 			"calls.token=secret", "calls.token hash"},
+		{"a password at both ends, neither of them unique", "sessions.password -> users.password", "users.password=filled",
+			"sessions.password=password users.password=password", "sessions.password staging_password, users.password staging_password"},
+		{"a password at the child, whose unique parent can't take one for all", "sessions.password -> tokens.password", "tokens.password=unique", "sessions.password=password",
+			"sessions.password hash"},
 		{"a key at the child, whose parent takes NULL", "calls.token -> clients.token", "clients.token=unique", "calls.token=secret",
 			"calls.token null"},
 		{"a key at both ends, in bytes", "calls.token -> clients.token", "calls.token=bytes120 clients.token=bytekey", "calls.token=secret clients.token=secret",

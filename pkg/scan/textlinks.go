@@ -169,9 +169,10 @@ func matchTextLinks(res *model.Result, schema *model.Schema) {
 
 // cantTake reports a mask that column c, of that width in a unique index or 0,
 // can't take beside the columns it's joined to: null where it can't be NULL,
-// which writes an empty value there, or a fake that doesn't fit it (fitNote).
+// which writes an empty value there, one value for every row of a unique column
+// (clearingNote), or a fake that doesn't fit it (fitNote).
 func cantTake(c *model.Column, mask string, width int) bool {
-	return mask == "null" && !c.Nullable || fitNote(c, mask, width) != ""
+	return mask == "null" && !c.Nullable || width > 0 && clearingNote(c, mask) != "" || fitNote(c, mask, width) != ""
 }
 
 // oneMaskNote is the note on a finding whose mask, was, a foreign key's other
