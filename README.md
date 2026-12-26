@@ -40,6 +40,8 @@ See a [sample report](https://prodmask.com/sample-report) from test databases fi
   * Scheduled subscription renewals, pending cron jobs, and queued workers.
 * **Table relationships:** Declared foreign keys plus links inferred from naming and verified against the data, including Laravel polymorphic relations.
 
+A column is found by its name or by its values. The names the scan knows are English, with a few words of other languages for some kinds of data, such as some countries' own names for their national IDs. Under a name it doesn't know, a column is found only where the values show what it holds: email addresses, phone numbers written with a leading `+`, with brackets or in at least three groups (`210 555 0101`), IBANs, card numbers, keys, tokens and password hashes of a known format, IP addresses and a few other kinds with a form of their own. People's names, street addresses, dates of birth and plain numbers, such as a phone number or an ID written as digits only, aren't found there.
+
 Reports list table, column, key, and JSON path names with counts and categories, never sampled values. Key names that embed personal data or act as user-keyed maps are collapsed into patterns (such as `um_email_as_username_*`) or replaced with `(key hidden)` ([which keys are hidden](docs/config.md#keys-the-scan-doesnt-show)).
 
 Preset rules cover Magento 2.4 Open Source and Adobe Commerce with or without table prefixes; live DB CI tests run against a trimmed, unprefixed 2.4 schema.
