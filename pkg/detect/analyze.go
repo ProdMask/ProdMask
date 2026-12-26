@@ -79,7 +79,7 @@ func Analyze(sub Subject, p *Profile) []model.Finding {
 		nm = &NameMatch{Category: hint.Category, Severity: hint.Severity, Note: hint.Note}
 		source = hint.Source
 	case !sub.Labels:
-		nm = MatchName(tokens, sub.Context, tc)
+		nm = matchOrPass(tokens, sub.Context, tc, tc, p)
 	}
 	base := model.Finding{Table: sub.Table, Column: sub.Column, MetaKey: sub.MetaKey,
 		Keys: sub.Keys, KeysPartial: sub.KeysPartial, Where: sub.Where}
@@ -798,7 +798,8 @@ func pathFindings(base model.Finding, ctx, field []string, p *Profile) []model.F
 			for _, k := range keys[:last] {
 				near = append(near, Tokens(k)...)
 			}
-			nm = MatchName(tokens, append(append([]string(nil), ctx...), near...), tStr|tJSON)
+			all := append(append([]string(nil), ctx...), near...)
+			nm = matchOrPass(tokens, all, tStr|tJSON, tStr, sub)
 		}
 		b := base
 		b.Path = name

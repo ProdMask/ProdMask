@@ -173,7 +173,7 @@ const (
 	ticketOrResult = "event events ticket tickets tests check checks health log logs report reports result results stats"
 	// passNot are the words that make a pass such a one: a season pass, a
 	// first pass, dkim_pass.
-	passNot = "season battle boarding day ski bus guest hall press vip visitor museum first second third last single multi one two auto " +
+	passNot = "season battle boarding day ski bus guest hall press vip visitor museum city first second third last single multi one two auto " +
 		"audit must through rate mark fail hit dkim spf dmarc delivery " + ticketOrResult
 )
 
@@ -183,6 +183,7 @@ var (
 	// connectionWords name what a system is signed in to, or as.
 	connectionWords = words("credentials credential connection connections server servers host hosts account accounts client clients " +
 		"provider providers gateway gateways integration integrations service services bind relay relays merchant merchants")
+	ticketWords = words("event events ticket tickets")
 	// Above a bare pass, what counts passed checks or keeps them too. In a
 	// name they say nothing of the kind: db_monitor_pass is a password.
 	ticketOrResultWords = words(ticketOrResult + " status monitor metrics history usage audit summary")
@@ -376,7 +377,7 @@ func buildRules() []nameRule {
 			// A passkey, and an application's password written short. A
 			// season_pass_key, an in_app_pass and tickets.app_pass are tickets.
 			r := rule(model.CatSecret, tStr|tBin, "passkey|pass key|app pass", "in public "+passNot)
-			r.last, r.ctxExclude, r.keepOut = true, words("event events ticket tickets"), true
+			r.last, r.ctxExclude, r.keepOut = true, ticketWords, true
 			return r
 		}(),
 		// pass alone: a person's password (admin.pass), or a service's

@@ -88,7 +88,7 @@ func TestWrite(t *testing.T) {
 // becomes a live rule.
 func TestWriteFoundPasswords(t *testing.T) {
 	res := &model.Result{Version: "test", Database: "shop", GeneratedAt: time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC)}
-	keys := []string{"acme_password", "acme_soap_pass", "acme_passwort", "sms/general/pass", "acme_encryption_key"}
+	keys := []string{"acme_password", "acme_soap_pass", "acme_passwort", "sms/general/pass", "acme_encryption_key", "acs_pass"}
 	for _, key := range keys {
 		p := detect.NewProfileNamed(key)
 		v := "Xy9pQr2mWz"

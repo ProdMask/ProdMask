@@ -250,6 +250,7 @@ func TestSecretSettings(t *testing.T) {
 	)
 	for _, c := range []struct{ stmt, name, value, kind string }{
 		{options, "acme_soap_pass", "kQ7rT2vX", "secret"},
+		{options, "acs_pass", "kQ7rT2vX", "secret"},
 		{options, "acme_passwort", "kQ7rT2vX", "secret"},
 		{options, "acme_encryption_key", "kQ7rT2vX", "secret"},
 		{options, "acme_color", "kQ7rT2vX", ""},

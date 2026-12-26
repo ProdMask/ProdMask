@@ -89,6 +89,8 @@ type Profile struct {
 	// across rows (LOCKED, ldap) from passwords people typed.
 	pw      [pwKinds][2]int
 	pwMarks map[uint64]int
+	// pwTyped counts the values that look typed as a password under any name.
+	pwTyped int
 	// ipNumbers counts the whole numbers that read as IPv4 addresses
 	// written as numbers (ipNumber). They count as addresses only in a
 	// column whose name says it holds them.

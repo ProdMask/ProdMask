@@ -203,6 +203,101 @@ func TestPasswordOtherNames(t *testing.T) {
 	})
 }
 
+// A name that ends in pass counts where the values are hashes or look typed,
+// whatever its table is called: a pass can be a ticket or a test's result.
+func TestPassByValues(t *testing.T) {
+	md5s := []string{hexValue("5f4dcc3b", 32), hexValue("e10adc39", 32), hexValue("25d55ad2", 32)}
+	checkPW(t, []pwCase{
+		{"members", subject("adherent", "pass", "varchar"), typed,
+			model.CatPasswordHash, model.SeverityCritical, model.ConfidenceHigh, "staging_password"},
+		{"weak ones", subject("adherent", "pass", "varchar"), []string{"tiger", "maria1980", "48151623", "sommer"},
+			model.CatPasswordHash, model.SeverityCritical, model.ConfidenceHigh, "staging_password"},
+		{"one of six characters", subject("adherent", "pass", "varchar"), []string{"hund12"},
+			model.CatPasswordHash, model.SeverityCritical, model.ConfidenceHigh, "staging_password"},
+		{"one as long as a DES hash", subject("adherent", "pass", "varchar"), []string{"sommer2024xyz"},
+			model.CatPasswordHash, model.SeverityCritical, model.ConfidenceHigh, "staging_password"},
+		{"some beside bcrypt", subject("adherent", "pass", "varchar"), append(repeat(9, bcryptValue(1)), typed[:2]...),
+			model.CatPasswordHash, model.SeverityCritical, model.ConfidenceHigh, "staging_password"},
+		{"members' hashes", subject("adherent", "pass", "varchar"), md5s,
+			model.CatPasswordHash, model.SeverityHigh, model.ConfidenceHigh, "staging_password"},
+		{"hashes of 16 digits", subject("adherent", "pass", "varchar"), []string{"a1b2c3d4e5f60718", "0f1e2d3c4b5a6978"},
+			model.CatPasswordHash, model.SeverityHigh, model.ConfidenceHigh, "staging_password"},
+		{"a column named for its hashes", subject("adherent", "pass_crypted", "varchar"), md5s,
+			model.CatPasswordHash, model.SeverityHigh, model.ConfidenceHigh, "staging_password"},
+		{"the same in a users' table", subject("user", "pass_crypted", "varchar"), md5s,
+			model.CatPasswordHash, model.SeverityHigh, model.ConfidenceHigh, "staging_password"},
+		{"an old one", subject("admin", "prev_pass1", "varchar"), md5s,
+			model.CatPasswordHash, model.SeverityHigh, model.ConfidenceHigh, "staging_password"},
+		{"another", subject("admin", "pass_old", "varchar"), md5s,
+			model.CatPasswordHash, model.SeverityHigh, model.ConfidenceHigh, "staging_password"},
+		{"a column named for its hashes' kind", subject("adherent", "pass_md5", "varchar"), md5s,
+			model.CatPasswordHash, model.SeverityHigh, model.ConfidenceHigh, "staging_password"},
+		{"the same with another", subject("user", "pass_sha256", "varchar"), []string{hexValue("8d969eef", 64), hexValue("5994471a", 64)},
+			model.CatPasswordHash, model.SeverityHigh, model.ConfidenceHigh, "staging_password"},
+		{"a partner's", subject("partners", "partner_pass", "varchar"), typed,
+			model.CatSecret, model.SeverityCritical, model.ConfidenceHigh, "null"},
+		{"a share's", subject("links", "share_pass", "varchar"), typed[:2],
+			model.CatSecret, model.SeverityCritical, model.ConfidenceHigh, "null"},
+		{"a module's", setting("wp_options", "acs_pass"), []string{"kQ7rT2vX"},
+			model.CatSecret, model.SeverityCritical, model.ConfidenceHigh, "null"},
+		// Another word of the name says something else, and the values a password.
+		{"a page's", setting("wp_options", "facebook_pass"), []string{"kQ7rT2vX"},
+			model.CatSecret, model.SeverityCritical, model.ConfidenceHigh, "null"},
+		{"a company's", subject("partners", "company_pass", "varchar"), typed,
+			model.CatSecret, model.SeverityCritical, model.ConfidenceHigh, "null"},
+		{"a website's hashes", subject("partners", "website_pass", "varchar"), md5s,
+			model.CatPasswordHash, model.SeverityHigh, model.ConfidenceHigh, "staging_password"},
+		{"a phone line's", subject("partners", "landline_pass", "varchar"), typed,
+			model.CatSecret, model.SeverityCritical, model.ConfidenceHigh, "null"},
+		{"an ID card's", setting("wp_options", "cnic_pass"), []string{"kQ7rT2vX"},
+			model.CatSecret, model.SeverityCritical, model.ConfidenceHigh, "null"},
+		{"a city's ticket", subject("tours", "city_pass", "varchar"), []string{"citycard24h", "citycard48h", "citycard72h"},
+			model.CatCity, model.SeverityMedium, model.ConfidenceMedium, "fake_city"},
+	})
+	fs := Analyze(setting("wp_options", "acme_settings"), namedProfile("acme_settings", `{"user":"acme","pass":"kQ7rT2vX"}`))
+	if f := find(fs, model.CatSecret, "pass"); f == nil || f.Severity != model.SeverityCritical {
+		t.Errorf("a pass in a setting's array: got %+v", fs)
+	}
+
+	for _, c := range []struct {
+		sub    Subject
+		values []string
+	}{
+		{subject("ski_prices", "pass", "varchar"), []string{"1-day-adult", "3-day-adult", "season-child"}},
+		{subject("lifts", "pass", "varchar"), []string{"Premium", "Standard", "gold", "Season"}},
+		{subject("routes", "pass", "varchar"), []string{"Col de Tende", "Furka", "Brenner"}},
+		{subject("holders", "pass", "varchar"), []string{"X7K2P9", "Q1Z8R4", "M5N3T7"}},
+		{subject("holders", "pass", "varchar"), []string{"9b2f7c1e-1a2b-4c3d-8e4f-5a6b7c8d9e0f"}},
+		{subject("textures", "pass", "varchar"), []string{"gold.png", "main2.png"}},
+		{subject("results", "pass", "varchar"), []string{"ok", "fail", "12 of 14", "98%", "1"}},
+		{subject("phase", "pass", "varchar"), []string{"pass1", "pass2", "3"}},
+		{subject("gyms", "pass", "varchar"), []string{"30Days", "12months"}},
+		{subject("events", "partner_pass", "varchar"), []string{"X7K2P9", "Q1Z8R4", "M5N3T7"}},
+		{subject("loyalty", "partner_pass", "varchar"), []string{"Gold", "Silver", "Bronze"}},
+		{subject("orders", "payment_pass", "varchar"), []string{"authorised", "captured", "declined"}},
+		{subject("players", "current_pass", "varchar"), []string{"level12", "level13"}},
+		{subject("presets", "low_pass", "varchar"), []string{"cutoff800", "cutoff1200"}},
+		{subject("tickets", "pass", "varchar"), []string{"a8f3k2m9", "b7d2k1x8"}},
+		{subject("events", "pass", "varchar"), []string{"a8f3k2m9", "b7d2k1x8"}},
+		{subject("adherent", "has_pass", "varchar"), []string{"kQ7rT2vX"}},
+		{subject("adherent", "pass", "varchar"), []string{"hund1"}},
+		{subject("holders", "pass", "varchar"), []string{"kQ7rT2vX", "gold", "silver", "bronze", "basic", "premium", "family", "student", "senior"}},
+		{subject("results", "pass", "int"), []string{"48151623", "48151624"}},
+		{setting("wp_options", "season_pass"), []string{"gold2026"}},
+		{setting("wp_options", "acme_pass"), []string{"gold"}},
+		{setting("wp_options", "acme_tests"), []string{`{"pass":14,"fail":2}`}},
+		{setting("wp_options", "acme_tests"), []string{`{"pass":"38 of 40"}`}},
+	} {
+		if fs := Analyze(c.sub, namedProfile(c.sub.Name, c.values...)); len(fs) > 0 {
+			t.Errorf("%s.%s = %q: got %+v", c.sub.Table, c.sub.Name, c.values, fs)
+		}
+	}
+	// Without values the name alone says nothing.
+	if fs := Analyze(subject("adherent", "pass", "varchar"), nil); len(fs) > 0 {
+		t.Errorf("no values: got %+v", fs)
+	}
+}
+
 // One value of one kind of character is a password if someone typed it. It
 // makes a medium finding where the name ends in a password's word.
 func TestLonePassword(t *testing.T) {

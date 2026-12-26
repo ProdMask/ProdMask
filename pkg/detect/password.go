@@ -47,6 +47,11 @@ var (
 	reYMD           = regexp.MustCompile(`^(?:19|20)\d\d(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])$`)
 	reDigitsOnly    = regexp.MustCompile(`^\d+$`)
 	reNumberList    = regexp.MustCompile(`^[\d\s.,:;/+-]+$`)
+	// Small letters and digits in groups, as a slug, a version, a file's
+	// name or a UUID has them: 3-day-pass, v1.2.3, gold.png.
+	reGroups = regexp.MustCompile(`^[a-z0-9]+(?:[-_.][a-z0-9]+)+$`)
+	// A number with its unit: 30days.
+	rePeriod = regexp.MustCompile(`(?i)^\d+(?:(?:sec(?:ond)?|min(?:ute)?|hour|day|week|month|year)s?|k?hz)$`)
 )
 
 var (
@@ -72,6 +77,11 @@ var (
 		"verplicht vereist optioneel verborgen geen actief inactief")
 	// Words before a password's that say what a form or a page does with one.
 	pwFormWords = words("forgot forgotten lost confirm repeat require protect ask remember save")
+	// Words that may follow pass in a password's name: pass_crypted. The
+	// number in pass_md5 is a word of its own.
+	passTail = words("crypted crypt encrypted enc md sha temp temporary old new")
+	// A filter's pass, and a game's.
+	passOther = words("low high band current")
 	// Words that say which account a password is for, after its name.
 	pwAccountWords = words("live prod production test sandbox staging dev")
 	// Schemes that mark the rest of a value as plain text, or as text
@@ -228,9 +238,20 @@ func charKinds(t string) int {
 // maxPWMarks caps how many distinct one-kind tokens a profile tells apart.
 const maxPWMarks = 512
 
+// looksTyped reports whether a value looks like a password whatever it is
+// stored under: six characters or more, a small letter and a digit among
+// them. A ticket's code (X7K2-P9) has no small letter, and Premium no digit.
+func looksTyped(t string) bool {
+	return len(t) >= 6 && strings.ContainsFunc(t, unicode.IsLower) && strings.ContainsFunc(t, unicode.IsDigit) &&
+		!reGroups.MatchString(t) && !rePeriod.MatchString(t)
+}
+
 // addPassword counts a value for password judgements.
 func (p *Profile) addPassword(t string) {
 	kind, format := p.pwClass(t)
+	if (kind == pwToken || kind == pwDES || kind == pwShortHex) && looksTyped(t) {
+		p.pwTyped++
+	}
 	mixed := 0
 	if charKinds(t) >= 2 {
 		mixed = 1
@@ -268,13 +289,50 @@ func (p *Profile) pwRepeats() int {
 	return n
 }
 
+// matchOrPass is MatchName, but in a name that ends in pass another kind's word
+// decides only where the values don't look like passwords (passByValues):
+// facebook_pass holds one, and no page's address.
+func matchOrPass(tokens, ctx []string, tc, passTC typeClass, p *Profile) *NameMatch {
+	nm := MatchName(tokens, ctx, tc)
+	if nm == nil || nm.Category != model.CatSecret && nm.Category != model.CatPasswordHash {
+		if pass := passByValues(tokens, ctx, passTC, p); pass != nil {
+			return pass
+		}
+	}
+	return nm
+}
+
+// passByValues matches a name that ends in pass where no password's rule knows
+// it, as adherent.pass and phenix_pass: their tables don't say people, and a
+// pass can be a ticket or a mountain's. So the values decide: at least a quarter
+// of them must be hashes, or look typed as passwords. Of the passwords
+// people choose, fewer than half have both a letter and a digit.
+func passByValues(tokens, ctx []string, tc typeClass, p *Profile) *NameMatch {
+	i := len(tokens)
+	for i > 0 && (isDigits(tokens[i-1]) || passTail[tokens[i-1]]) {
+		i--
+	}
+	if i == 0 || tokens[i-1] != "pass" || tc&(tStr|tBin) == 0 || p == nil ||
+		anyIn(tokens, globalExclude) || anyIn(tokens, passNotWords) || anyIn(tokens, passOther) || anyIn(ctx, ticketWords) {
+		return nil
+	}
+	n := p.pwTyped
+	for _, k := range []pwKind{pwNamed, pwHexDigest, pwB64Digest, pwOther} {
+		n += p.pw[k][0] + p.pw[k][1]
+	}
+	if ratio(n, p.NonEmpty) < 0.25 {
+		return nil
+	}
+	return &NameMatch{Category: model.CatPasswordHash, Words: "pass", Password: true}
+}
+
 // Words that say whose password a name holds. A service word makes it a
 // credential for another system, which can't log in with a hash; a name
 // made only of password, people and login words is a user's own.
 var (
 	pwServiceWords = words("smtp mail email imap pop ftp sftp ssh db database datasource proxy api ldap")
 	pwOwnWords     = words("password passwords pass passwort kennwort contrasena contrase\u00f1a senha haslo has\u0142o motdepasse " +
-		"wachtwoord hash hashed encrypted account accounts login")
+		"wachtwoord hash hashed encrypted crypted account accounts login")
 	pwLoginTable = words("account accounts login logins")
 	pwTestWords  = words("sandbox test testmode demo")
 )
