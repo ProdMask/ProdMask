@@ -161,12 +161,14 @@ func TestWriteProChooses(t *testing.T) {
 	}
 }
 
-// TestWriteDeepSecrets: one webhook in one widget is a finding on the path the
-// scan cut, whose rule would empty that level of every page, so its line is
-// commented out. Any other reason for a rule there keeps its live line.
-func TestWriteDeepSecrets(t *testing.T) {
-	const leave = "; the scan's paths end at this depth, so a rule would empty everything below it; " +
-		"prodmask Pro clears the secret itself; leave this line commented\n"
+// TestWriteFormatSecrets: one key in one page, or one webhook in one widget, is
+// a finding whose rule would empty that column, setting or path in every row, so
+// its line is commented out, with words of its own on a path the scan cut. Any
+// other reason for a rule there keeps its live line.
+func TestWriteFormatSecrets(t *testing.T) {
+	const itself = "prodmask Pro clears the secret itself; leave this line commented\n"
+	const leave = "; the scan's paths end at this depth, so a rule would empty everything below it; " + itself
+	const others = "; at least one value holds one, and a rule would change every value; " + itself
 	const cut, above = "[].elements[].elements[].elements[].elements", "[].elements[].elements[].elements[]"
 	at := func(table, path, source string, cat model.Category, sev model.Severity, mask string) model.Finding {
 		return model.Finding{Table: table, Column: "layout", Path: path, Category: cat, Severity: sev,
@@ -183,6 +185,14 @@ func TestWriteDeepSecrets(t *testing.T) {
 			// Where page builders keep their pages.
 			{Table: "wp_postmeta", Column: "meta_value", MetaKey: "_elementor_data", Path: cut, Category: model.CatSecret,
 				Severity: model.SeverityCritical, Confidence: model.ConfidenceHigh, Mask: "null", Source: "value"},
+			// A map's key in one page, one in a setting, and one beside addresses.
+			at("posts", "", "value", model.CatSecret, model.SeverityCritical, "null"),
+			{Table: "wp_options", Column: "option_value", MetaKey: "widget_text", Category: model.CatSecret,
+				Severity: model.SeverityCritical, Confidence: model.ConfidenceHigh, Mask: "null", Source: "value"},
+			at("logs", "", "value", model.CatEmail, model.SeverityHigh, "fake_email"),
+			at("logs", "", "value", model.CatSecret, model.SeverityCritical, "null"),
+			at("tokens", "", "name+value", model.CatSecret, model.SeverityCritical, "null"),
+			at("payers", "", "value", model.CatPaymentToken, model.SeverityHigh, "null"),
 		}}
 	var b bytes.Buffer
 	if err := Write(&b, res); err != nil {
@@ -193,20 +203,25 @@ func TestWriteDeepSecrets(t *testing.T) {
 	secret := model.CatSecret.Label() + ", high confidence"
 	for _, want := range []string{
 		"  pages:\n    columns:\n      layout:\n        paths:\n" +
-			"          \"" + above + "\": \"null\"  # " + secret + "\n" +
+			"          # \"" + above + "\": \"null\"  # " + secret + others +
 			"          # \"" + cut + "\": \"null\"  # " + secret + leave,
 		"  named:\n    columns:\n      layout:\n        paths:\n          \"" + cut + "\": \"null\"  # " + secret + "\n",
 		"\n          \"" + cut + "\": fake_email  # email address, high confidence; also " + model.CatSecret.Label() + "\n",
 		// prodmask Pro reads a paths: with nothing live under it as no rule.
 		"  alone:\n    columns:\n      layout:\n        paths:\n          # \"" + cut + "\": \"null\"  # " + secret + leave,
 		"      _elementor_data:\n        paths:\n          # \"" + cut + "\": \"null\"  # " + secret + leave,
+		"  posts:\n    columns:\n      # layout: \"null\"  # " + secret + others,
+		"      # widget_text: \"null\"  # " + secret + others,
+		"  logs:\n    columns:\n      layout: fake_email  # email address, high confidence; also " + model.CatSecret.Label() + "\n",
+		"  tokens:\n    columns:\n      layout: \"null\"  # " + secret + "\n",
+		"  payers:\n    columns:\n      layout: \"null\"  # " + model.CatPaymentToken.Label() + ", high confidence\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("config is missing %q:\n%s", want, out)
 		}
 	}
-	if n := strings.Count(out, leave); n != 3 {
-		t.Errorf("%d lines tell the reader to leave them, not 3:\n%s", n, out)
+	if n, m := strings.Count(out, leave), strings.Count(out, others); n != 3 || m != 3 {
+		t.Errorf("%d and %d lines tell the reader to leave them, not 3 and 3:\n%s", n, m, out)
 	}
 }
 

@@ -48,7 +48,7 @@ tables:
       admin_email: fake_email  # email address, high confidence; site administrator
       as3cf_settings:
         paths:
-          access-key-id: "null"  # secret, key or token, high confidence
+          # access-key-id: "null"  # secret, key or token, high confidence; at least one value holds one, and a rule would change every value; prodmask Pro clears the secret itself; leave this line commented
       fixture_admin_recipient: fake_email  # email address, high confidence
       fixture_hashids_salt: "null"  # secret, key or token, medium confidence
       jetpack_private_options:
@@ -96,7 +96,7 @@ tables:
           mail.from_email: fake_email  # email address, high confidence
           sendgrid.api_key: "null"  # secret, key or token, high confidence
       wp_mail_smtp_mail_key: "null"  # secret, key or token, high confidence; WP Mail SMTP's key; it decrypts the SMTP password it stores
-      wpgmza_temp_api: "null"  # secret, key or token, high confidence
+      # wpgmza_temp_api: "null"  # secret, key or token, high confidence; at least one value holds one, and a rule would change every value; prodmask Pro clears the secret itself; leave this line commented
   wp_postmeta:
     key_column: meta_key
     value_column: meta_value

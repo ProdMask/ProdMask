@@ -30,7 +30,7 @@ type rule struct {
 	comment string
 	// low rules are written commented out: those with only low-confidence
 	// evidence, those on a short unique column whose rule prodmask Pro
-	// chooses, and those of a deepSecret.
+	// chooses, and those of a formatSecret.
 	low bool
 }
 
@@ -40,10 +40,14 @@ type rule struct {
 const leaveToPro = "prodmask Pro chooses the rule here: no rule this short keeps a unique column apart, " +
 	"so Pro picks one and the copy keeps it unique; leave this line commented"
 
-// cutPath ends the comment on the line of a secret found by its format alone
-// on a cut path (see deepSecret).
-const cutPath = "the scan's paths end at this depth, so a rule would empty everything below it; " +
-	"prodmask Pro clears the secret itself; leave this line commented"
+// oneSecret and cutPath end the comment on the line of a secret found by its
+// format alone (see formatSecret), the second on a path the scan cut.
+const (
+	oneSecret = "at least one value holds one, and a rule would change every value; " + clearsItself
+	cutPath   = "the scan's paths end at this depth, so a rule would empty everything below it; " + clearsItself
+
+	clearsItself = "prodmask Pro clears the secret itself; leave this line commented"
+)
 
 // proDefaults says what prodmask Pro does with the values of keys and paths
 // the starter can't write a rule for, in the notes that stand for them.
@@ -103,17 +107,16 @@ func (t *tableConf) commentOnly() bool {
 	return t.action == "" && !anyRules(t.columns) && !anyRules(t.keys)
 }
 
-// deepSecret reports a secret that only its format shows, on a path the scan
-// cut. One such value is enough for a finding, whatever share of the values it
-// is, and a rule would empty them all: a webhook in one widget would clear that
-// level of every page.
-func deepSecret(f model.Finding) bool {
-	return f.Category == model.CatSecret && f.Source == "value" && detect.CutHere(f.Path)
+// formatSecret reports a secret that only its format shows. One such value is
+// enough for a finding, whatever share of the values it is, and a rule would
+// empty them all: a map's key in one page would clear every page.
+func formatSecret(f model.Finding) bool {
+	return f.Category == model.CatSecret && f.Source == "value"
 }
 
 // weak reports whether a finding is too little for a live line.
 func weak(f model.Finding) bool {
-	return f.Confidence == model.ConfidenceLow || deepSecret(f)
+	return f.Confidence == model.ConfidenceLow || formatSecret(f)
 }
 
 // better reports whether finding a should decide the mask over b.
@@ -221,8 +224,12 @@ func Write(w io.Writer, res *model.Result) error {
 		if f.ProChooses {
 			r.comment += "; " + leaveToPro
 		}
-		if deepSecret(f) {
-			r.comment += "; " + cutPath
+		if formatSecret(f) {
+			why := oneSecret
+			if detect.CutHere(f.Path) {
+				why = cutPath
+			}
+			r.comment += "; " + why
 		}
 		t := get(f.Table)
 		var fd *field
