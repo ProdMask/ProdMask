@@ -78,7 +78,22 @@ func TestMatchNumberLinks(t *testing.T) {
 		{"a weak finding", "calls.phone -> subscribers.number", "", "calls.phone=phone-", "calls.phone fake_phone low"},
 		{"a finding of some rows", "calls.phone -> subscribers.number", "", "calls.phone=phone@", "calls.phone fake_phone medium"},
 		{"a link that a type column decides", "calls.msisdn by kind -> subscribers.number", "", "calls.msisdn=phone", "calls.msisdn fake_phone medium"},
-		{"a link of two columns", "calls.msisdn,region -> subscribers.number,region", "", "calls.msisdn=phone", "calls.msisdn fake_phone medium"},
+		{"a link of two columns", "calls.msisdn,region -> subscribers.number,region", "", "calls.msisdn=phone",
+			"calls.msisdn fake_phone medium, subscribers.number fake_phone medium"},
+		{"a link of two columns, whose second holds the data", "visits.clinic,patient -> patients.clinic,bsn", "", "patients.bsn=cpf",
+			"patients.bsn fake_number medium, visits.patient fake_number medium"},
+		{"a link of two columns, the first of them text", "visits.clinic,patient -> patients.clinic,bsn", "visits.clinic=varchar patients.clinic=varchar", "patients.bsn=cpf",
+			"patients.bsn fake_number medium, visits.patient fake_number medium"},
+		{"a link of three columns, whose last holds the data", "visits.clinic,ward,patient -> patients.clinic,ward,bsn", "", "patients.bsn=cpf",
+			"patients.bsn fake_number medium, visits.patient fake_number medium"},
+		{"a link of two columns, whose second the server fills", "calls.shop,phone -> phones.shop,number", "phones.number=auto", "calls.phone=phone!",
+			"calls.phone fake_phone low"},
+		{"a link of two columns into its own table, one of them the same column", "transfers.account -> ledgers.book_id; ledgers.book_id,parent -> ledgers.book_id,seq",
+			"", "transfers.account=account", "transfers.account fake_number low?"},
+		{"a reference to an ID that a link joins to itself", "transfers.account -> ledgers.book_id; ledgers.book_id -> ledgers.book_id",
+			"", "transfers.account=account", "transfers.account fake_number low?"},
+		{"a reference to an ID, and by a link of two columns to one that isn't", "transfers.account -> accounts.id; transfers.branch,account -> books.branch,number",
+			"", "transfers.account=account", "accounts.id fake_number medium, books.number fake_number medium, transfers.account fake_number medium"},
 		{"a link that isn't confirmed", "calls.msisdn ~> subscribers.number", "", "calls.msisdn=phone", "calls.msisdn fake_phone medium"},
 	} {
 		match := func(t *testing.T, links []string) {
@@ -101,7 +116,7 @@ func TestMatchNumberLinks(t *testing.T) {
 						continue
 					}
 					cl := col(column, "bigint")
-					switch types[at] {
+					switch types[name+"."+column] {
 					case "varchar":
 						cl.DataType = "varchar"
 					case "auto":
@@ -225,5 +240,30 @@ func TestDumpNumberLinks(t *testing.T) {
 		if g := strings.Join(got, ", "); g != c.want {
 			t.Errorf("%s -> %s: found %q, want %q", c.child, c.parent, g, c.want)
 		}
+	}
+}
+
+// TestDumpNumberPairs: a foreign key of two columns joins the second pair too,
+// though the child's name says nothing.
+func TestDumpNumberPairs(t *testing.T) {
+	var patients, visits []string
+	for i := range 10 {
+		patients = append(patients, fmt.Sprintf("(%d,%d,'x')", 1+i%2, 11144477700+i))
+		visits = append(visits, fmt.Sprintf("(%d,%d,%d)", i+1, 1+i%2, 11144477700+i))
+	}
+	res, _ := scanDump(t, "CREATE TABLE `patients` (`clinic` int NOT NULL, `cpf` bigint NOT NULL, `note` varchar(20), PRIMARY KEY (`clinic`,`cpf`));\n"+
+		"INSERT INTO `patients` VALUES "+strings.Join(patients, ",")+";\n"+
+		"CREATE TABLE `visits` (`n` int NOT NULL, `clinic` int, `patient` bigint, PRIMARY KEY (`n`), KEY `k` (`clinic`,`patient`), "+
+		"CONSTRAINT `fk` FOREIGN KEY (`clinic`, `patient`) REFERENCES `patients` (`clinic`, `cpf`));\n"+
+		"INSERT INTO `visits` VALUES "+strings.Join(visits, ",")+";\n", nil)
+	var got []string
+	for _, f := range res.Findings {
+		if f.Confidence > model.ConfidenceLow {
+			got = append(got, f.Table+"."+f.Column+" "+f.Mask)
+		}
+	}
+	slices.Sort(got)
+	if g := strings.Join(got, ", "); g != "patients.cpf fake_number, visits.patient fake_number" {
+		t.Errorf("found %q", g)
 	}
 }

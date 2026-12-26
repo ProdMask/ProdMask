@@ -308,21 +308,25 @@ func matchNumberLinks(res *model.Result, schema *model.Schema) {
 	var links []link
 	columns := map[end]*model.Column{}
 	for _, r := range res.Relationships {
-		if (r.Status != model.RelDeclared && r.Status != model.RelConfirmed) || len(r.ChildColumns) != 1 ||
-			len(r.ParentColumns) != 1 || r.TypeColumn != "" {
+		if (r.Status != model.RelDeclared && r.Status != model.RelConfirmed) || len(r.ChildColumns) == 0 ||
+			len(r.ParentColumns) != len(r.ChildColumns) || r.TypeColumn != "" {
 			continue
 		}
 		ct, pt := schema.Table(r.ChildTable), schema.Table(r.ParentTable)
 		if ct == nil || pt == nil {
 			continue
 		}
-		cc, pc := ct.Column(r.ChildColumns[0]), pt.Column(r.ParentColumns[0])
-		if cc == nil || pc == nil || !sample.IsInteger(cc) || !sample.IsInteger(pc) {
-			continue
+		// A link of two columns or more joins them pair by pair, in its order. One
+		// into its own table can name a column on both sides, which joins nothing.
+		for i := range r.ChildColumns {
+			cc, pc := ct.Column(r.ChildColumns[i]), pt.Column(r.ParentColumns[i])
+			if cc == nil || pc == nil || cc == pc || !sample.IsInteger(cc) || !sample.IsInteger(pc) {
+				continue
+			}
+			l := link{end{ct.Name, cc.Name}, end{pt.Name, pc.Name}}
+			columns[l.child], columns[l.parent] = cc, pc
+			links = append(links, l)
 		}
-		l := link{end{ct.Name, cc.Name}, end{pt.Name, pc.Name}}
-		columns[l.child], columns[l.parent] = cc, pc
-		links = append(links, l)
 	}
 	whole := func(f *model.Finding) (end, bool) {
 		e := end{f.Table, f.Column}
