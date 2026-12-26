@@ -229,7 +229,7 @@ Row rules replace the class Pro gives a whole table: the rows none of them match
 
 ### Published content
 
-Content is copied as the live site shows it. Customer details found in it, such as a customer's name quoted on a testimonials page, an email address or a phone number, get generated values that link to nothing else in the copy. Every email address, IBAN, card number, IP address and phone number in a phone's layout found there is replaced, the site's own included, since a copy can't tell them apart.
+Content is copied as the live site shows it. Customer details found in it, such as a customer's name quoted on a testimonials page, an email address or a phone number, get generated values that link to nothing else in the copy. Every email address, IBAN, card number, IP address and phone number in a phone's layout found there is replaced, the site's own included, since a copy can't tell them apart. A card number, or a phone number without `+` or brackets, isn't read as one where a letter or an underscore touches it, as in `pay_4111111111111111`, since many order and payment IDs look like one by chance; a customer's own phone is found there too.
 
 The starter config's `tables:` rules were written from findings, not for published pages. So in content and settings rows:
 
