@@ -370,6 +370,10 @@ func buildRules() []nameRule {
 		"minimum minimo m\u00ednimo minimale maximum maximo m\u00e1ximo maximale"
 	const foreignPasswordShown = "seite feld farbe anzeigen pagina p\u00e1gina campo strona pole champ veld " +
 		"text texto texte tekst titel titulo titre"
+	// What a name says beside a birthday or a birth when it's a setting's or a
+	// mail's, and what it says after them when it's a gift's.
+	const birthdayAbout = "reminder email sent notification coupon discount min max minimum maximum"
+	const birthdayGift = "points point reward rewards bonus message messages"
 	rules := []nameRule{
 		func() nameRule {
 			r := rule(model.CatPasswordHash, tStr|tBin,
@@ -515,9 +519,14 @@ func buildRules() []nameRule {
 			"user url|website|web site|homepage|home page|author url|personal url|profile url|blog url|"+
 				"twitter|facebook|linkedin|instagram",
 			"id type enabled title"),
-		rule(model.CatDateOfBirth, tStr|tDate|tSmallInt,
-			"dob|birthday|birth date|date of birth|birth day|born|birth year|date birth|bday|birth month",
-			"reminder email sent notification coupon discount"),
+		func() nameRule {
+			r := rule(model.CatDateOfBirth, tStr|tDate|tSmallInt,
+				"dob|birthday|birth date|date of birth|birth day|born|birth year|date birth|bday|birth month",
+				birthdayAbout)
+			// Before the word they are a loyalty plugin's name: rewards_birthday is a person's.
+			r.after = words(birthdayGift)
+			return r
+		}(),
 		rule(model.CatNationalID, tStr,
 			"ssn|social security|national id|national insurance|nin|nino|tax id|tax vat|vat|vat id|vat number|"+
 				"tax number|tax code|fiscal code|codice fiscale|passport|passport number|id number|identity number|"+
@@ -660,7 +669,11 @@ func buildRules() []nameRule {
 		// A birth beside other words is a place, a rate or a weight as often,
 		// but not in a column of dates. Alone, in text, the values settle it;
 		// as a number it's often a count.
-		rule(model.CatDateOfBirth, tDate, "birth", "certificate cert reminder email notification "+timeWords),
+		func() nameRule {
+			r := rule(model.CatDateOfBirth, tDate, "birth", "certificate cert "+birthdayAbout+" "+timeWords)
+			r.after = words(birthdayGift)
+			return r
+		}(),
 		func() nameRule {
 			r := rule(model.CatDateOfBirth, tStr, "birth", "")
 			r.exact = true
