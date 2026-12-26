@@ -2,7 +2,7 @@
 
 These are the changes that can change a build's result: findings that appear, go away or change severity. A `--fail-on` gate that passed may fail after an upgrade, or the other way round. Each release's notes on GitHub have the rest.
 
-## Unreleased
+## v0.20.0
 
 **A `scan --fail-on` gate that passed may now fail with status 1**, when the login isn't allowed to read the whole database: the server leaves out the tables and columns such a login has no right on, and doesn't say so. Until now the report was about the rest, without a word. The cure is `SELECT` on the whole database. For a login limited on purpose, `--fail-except "the rest of the database"` lets the gate pass, and the GitHub Action has a new input for it, `fail-except`. A hash file that `leak-check hash` makes with such a login holds a line for it, so `compare --fail-on` fails against that file until the same words are given there.
 
