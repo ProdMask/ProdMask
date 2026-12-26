@@ -684,14 +684,21 @@ func isAlnumASCII(c byte) bool  { return isLetterASCII(c) || isDigitASCII(c) }
 // isWordByte reports whether c can be part of a word, as \b reads it.
 func isWordByte(c byte) bool { return setWord[c] }
 
+// afterIBAN reports whether the word IBAN stands right before i.
+func afterIBAN(s string, i int) bool {
+	return i >= 4 && strings.EqualFold(s[i-4:i], "iban") && (i == 4 || !isAlnumASCII(s[i-5]))
+}
+
 // findIBANSpans finds IBANs, in any letter case, written with or without
-// spaces between groups, whose checksum is right.
+// spaces between groups, whose checksum is right. An underscore can touch
+// one, as in iban_GB82….pdf, and so can the word IBAN before it; any other
+// letter or digit makes it part of a longer code.
 func findIBANSpans(v *TextView) []Span {
 	s := v.Text
 	var out []Span
 	for i := 0; i+15 <= len(s); i++ {
 		if !isLetterASCII(s[i]) || !isLetterASCII(s[i+1]) || !isDigitASCII(s[i+2]) || !isDigitASCII(s[i+3]) ||
-			i > 0 && isWordByte(s[i-1]) {
+			i > 0 && isAlnumASCII(s[i-1]) && !afterIBAN(s, i) {
 			continue
 		}
 		// The ends of runs of letters and digits, with single spaces
@@ -715,11 +722,14 @@ func findIBANSpans(v *TextView) []Span {
 		ends = append(ends, j)
 		for k := len(ends) - 1; k >= 0; k-- {
 			end := ends[k]
-			if end < len(s) && isWordByte(s[end]) {
+			if end < len(s) && isAlnumASCII(s[end]) {
 				continue
 			}
 			compact := strings.ToUpper(strings.ReplaceAll(s[i:end], " ", ""))
-			if l, ok := ibanLengths[compact[:2]]; ok && len(compact) != l || !isIBAN(compact) {
+			// Beside an underscore only a country of the table counts: the names and
+			// hashes that underscores join start with any two letters.
+			joined := i > 0 && s[i-1] == '_' || end < len(s) && s[end] == '_'
+			if l, ok := ibanLengths[compact[:2]]; ok && len(compact) != l || !ok && joined || !isIBAN(compact) {
 				continue
 			}
 			out = append(out, Span{Start: i, End: end, Kind: SpanIBAN})

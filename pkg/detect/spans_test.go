@@ -468,6 +468,16 @@ func TestSpanIBANs(t *testing.T) {
 		"wrong check digits GB82WEST12345698765433":     nil,
 		"too short for the country DE8937040044053201":  nil,
 		`{"iban":"IBAN\nGB82WEST12345698765432"}`:       {"GB82WEST12345698765432"},
+		"scans/iban_GB82WEST12345698765432.pdf":         {"GB82WEST12345698765432"},
+		"GB82WEST12345698765432_eur":                    {"GB82WEST12345698765432"},
+		"to IBANGB82WEST12345698765432 today":           {"GB82WEST12345698765432"},
+		"xGB82WEST12345698765432":                       nil,
+		"7GB82WEST12345698765432":                       nil,
+		"GB82WEST12345698765432EUR":                     nil,
+		"urbanibanGB82WEST12345698765432":               nil,
+		// No country of the table: a hash in a file's name whose check digits happen to fit.
+		"uploads/thumb_cd3059017f3b2c8e4a6d.jpg": nil,
+		"bb4559017f3b2c8e4a6d_thumb.jpg":         nil,
 	})
 }
 

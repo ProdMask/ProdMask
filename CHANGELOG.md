@@ -28,6 +28,8 @@ An email address right before an underscore is now found in a text, as in `uploa
 
 A password hash right before the full stop of a sentence is now found in a text, and a bcrypt, phpass or other hash that starts with `$` also beside a `/`, an `=` or a `+`. `prodmask leak-check` compares the hashes in the texts it reads, so a hash file has to be made again to cover these, and a gate that passed may then fail. `prodmask mcp` replaces them. `prodmask scan`'s findings don't change.
 
+An IBAN beside an underscore, as in `iban_GB82….pdf`, or right after the word `IBAN`, is now read in text, by `prodmask leak-check` and `prodmask mcp`. So a hash file has to be made again to cover them, and a gate that passed may then fail. `prodmask scan`'s findings don't change.
+
 A column named for a country, a region or a gender no longer gets `keep` in the starter config where its values are more than that, such as addresses: at least one in twenty is longer than any country's name, or has three words or more in a row with a number among them. It's now a low-confidence match, with a note that says so. Until now the name was enough for a low finding, so a gate at `--fail-on low` that failed on one may pass.
 
 A serialized value whose text was changed without its length, as a search and replace in a dump does, could make the scan show a stored value as a field's name, in a report and in the starter config. It took a length that ends exactly at a later string's end. The scan now stops reading a value at such a string. It stops at a text that looks like a piece of serialized data too, so where a value holds one, findings in it and in what follows it can go away, and a `--fail-on` gate that failed for one of them may pass.
