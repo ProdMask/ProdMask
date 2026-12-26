@@ -215,6 +215,46 @@ func TestAnalyzeBirthdayParts(t *testing.T) {
 	}
 }
 
+// A birth isn't always a date: the column's type says so, or its values.
+func TestAnalyzeBareBirth(t *testing.T) {
+	dates := []string{"1985-03-12", "1979-11-02", "1991-07-23"}
+	for _, c := range []struct {
+		column, dataType string
+		values           []string
+		mask             string // "" for none, or a low-confidence match
+	}{
+		{"birth", "date", dates, "fake_date"},
+		{"birth", "datetime", dates, "fake_date"},
+		{"birth", "date", nil, "fake_date"},
+		{"user_birth", "date", dates, "fake_date"},
+		{"birth_dt", "date", dates, "fake_date"},
+		{"birth", "varchar", dates, "fake_date"},
+		{"birth", "varchar", nil, "fake_date"},
+		{"birth", "varchar", []string{"19850312", "19791102", "19910723"}, "null"},
+		{"birth", "varchar", []string{"Athens", "Berlin", "Oslo"}, ""},
+		{"birth", "int", []string{"3", "12", "40"}, ""},
+		{"birth", "decimal", []string{"1204.5", "1310.2"}, ""},
+		{"birth_place", "varchar", []string{"Athens 10431", "Berlin 10115"}, ""},
+		{"birth_rate", "decimal", []string{"1204.5", "1310.2"}, ""},
+		{"birth_weight", "int", []string{"3120", "2985"}, ""},
+		{"birth_certificate_issued", "date", dates, ""},
+		{"birth_updated_at", "datetime", dates, ""},
+		{"birth_cert", "date", dates, ""},
+		{"birth_reminder", "date", dates, ""},
+		{"birth_email", "datetime", dates, ""},
+		{"birth_notification", "date", dates, ""},
+	} {
+		fs := Analyze(subject("members", c.column, c.dataType), namedProfile(c.column, c.values...))
+		f, got := find(fs, model.CatDateOfBirth, ""), ""
+		if f != nil && f.Confidence != model.ConfidenceLow {
+			got = f.Mask
+		}
+		if got != c.mask {
+			t.Errorf("%s %s %q: got mask %q, want %q: %+v", c.column, c.dataType, c.values, got, c.mask, fs)
+		}
+	}
+}
+
 // Device IDs need opaque values to be sure of them. An IMEI stored as a
 // number gets a number, which a hash wouldn't be.
 func TestAnalyzeDeviceIDs(t *testing.T) {

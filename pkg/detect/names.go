@@ -496,6 +496,15 @@ func buildRules() []nameRule {
 			r.last, r.keepOut = true, true
 			return r
 		}(),
+		// A birth beside other words is a place, a rate or a weight as often,
+		// but not in a column of dates. Alone, in text, the values settle it;
+		// as a number it's often a count.
+		rule(model.CatDateOfBirth, tDate, "birth", "certificate cert reminder email notification "+timeWords),
+		func() nameRule {
+			r := rule(model.CatDateOfBirth, tStr, "birth", "")
+			r.exact = true
+			return r
+		}(),
 		// The same words anywhere in a name, once no other kind of data claims it:
 		// cnic_address is an address, contact_no_note a note.
 		apart(rule(model.CatPhone, tStr|tBigInt|tNum, morePhones, phoneAbout)),
