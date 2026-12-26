@@ -116,15 +116,15 @@ func TestScanFindsRenewals(t *testing.T) {
 	}
 }
 
-// TestScanFindsCrowdedOutSettings scans databases where hundreds of other
-// settings, stored first, have names like the one that matters.
+// TestScanFindsCrowdedOutSettings scans databases where more other settings than
+// one read takes, stored first, have names like the one that matters.
 func TestScanFindsCrowdedOutSettings(t *testing.T) {
 	var shipping, titles, recipients []string
 	for i := range 320 {
 		shipping = append(shipping, fmt.Sprintf(`('woocommerce_flat_rate_%d_settings', 'a:2:{s:5:"title";s:9:"Flat rate";s:4:"cost";s:1:"5";}')`, i+1))
 	}
-	for i := range 5100 {
-		titles = append(titles, fmt.Sprintf("('payment/method_%04d/title', 'Pay later')", i))
+	for i := range 100100 {
+		titles = append(titles, fmt.Sprintf("('payment/method_%06d/title', 'Pay later')", i))
 	}
 	for i := range 60 {
 		recipients = append(recipients, fmt.Sprintf("('plugin_%02d_recipient', 'shop-team')", i))

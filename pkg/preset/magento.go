@@ -2,8 +2,10 @@ package preset
 
 import (
 	"fmt"
+	"maps"
 	"regexp"
-	"sort"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/ProdMask/ProdMask/pkg/dbconn"
@@ -15,23 +17,29 @@ import (
 const mg = "magento2"
 
 // magento handles Magento 2 and Adobe Commerce, with or without a table
-// prefix.
+// prefix. Of several shops in one database it handles the one with the shortest
+// prefix, since a backup mostly stands under a longer one, and names the others
+// in a warning.
 func (e *env) magento() bool {
-	prefix, found := "", false
+	var shops []string
 	for _, t := range e.schema.Tables {
 		if !strings.HasSuffix(t.Name, "core_config_data") || t.Column("path") == nil || t.Column("value") == nil {
 			continue
 		}
 		p := strings.TrimSuffix(t.Name, "core_config_data")
 		if e.has(p+"eav_attribute") && (e.has(p+"sales_order") || e.has(p+"customer_entity")) {
-			prefix, found = p, true
-			break
+			shops = append(shops, t.Name)
 		}
 	}
-	if !found {
+	if len(shops) == 0 {
 		return false
 	}
-	p := prefix
+	slices.SortStableFunc(shops, func(a, b string) int { return len(a) - len(b) })
+	if len(shops) > 1 {
+		e.warn(fmt.Sprintf("this database holds %d Magento shops, and the checks made for Magento cover only the one of %s, not %s",
+			len(shops), shops[0], firstFive(shops[1:])))
+	}
+	p := strings.TrimSuffix(shops[0], "core_config_data")
 	if p != "" {
 		e.res.Prefixes = append(e.res.Prefixes, p)
 	}
@@ -142,20 +150,53 @@ func (e *env) eavLabels(p string) func(string) string {
 }
 
 func (e *env) magentoPayments(p string) {
+	const most = 100000 // Adyen alone has some 140 methods, each with a switch in every scope that sets them
 	cfg := p + "core_config_data"
-	rows, err := e.rows(model.SeverityHigh, "SELECT path, value, scope, scope_id FROM "+sample.QuoteIdent(cfg)+" WHERE path LIKE 'payment/%' AND (path LIKE '%/active' OR "+holdsLiveWord("path")+") LIMIT 5000")
+	rows, err := e.rows(model.SeverityHigh, "SELECT path, value, scope, scope_id FROM "+sample.QuoteIdent(cfg)+
+		" WHERE (path LIKE 'payment/%' AND (path LIKE '%/active' OR "+holdsLiveWord("path")+
+		")) OR path IN ('"+paypalFlag+"', '"+mollieSwitch+"', '"+mollieMode+"', '"+buckarooSwitch+"') LIMIT "+strconv.Itoa(most+1))
 	if err != nil {
 		e.warn(fmt.Sprintf("could not read Magento payment settings: %s", dbconn.ErrorText(err)))
 		return
 	}
-	for _, m := range liveMethods(rows) {
+	if len(rows) > most {
+		e.tooMany(model.SeverityHigh, "100,000 payment settings of "+cfg, "a live payment method")
+	}
+	live, unknown := liveMethods(rows)
+	for _, m := range live {
 		lead := fmt.Sprintf("Payment method %q is active in live mode", detect.ShowKey(m))
+		if flag := paypalFlags[m]; flag != "" { // it can stand outside the method's group, or have no row
+			lead += " (" + flag + " isn't 1)"
+		}
 		e.sideEffect(model.SideEffect{
 			Platform: mg, Kind: "payments", Label: "take live payments", Table: cfg, Item: "payment/" + detect.ShowKey(m),
 			Severity: model.SeverityHigh, Lead: lead, Summary: lead,
 			Fix: "Switch it to sandbox or test mode and replace the live credentials in the copy",
 		})
 	}
+	e.warnModes("Magento payment methods", unknown)
+}
+
+// warnModes names services that are on, and could be live, where no setting the
+// scan knows names their mode.
+func (e *env) warnModes(what string, names []string) {
+	if len(names) == 0 {
+		return
+	}
+	shown := make([]string, len(names))
+	for i, n := range names {
+		shown[i] = detect.ShowKey(n)
+	}
+	e.warn(fmt.Sprintf("could not tell whether these %s are live, since no setting the scan knows names their mode: %s. "+
+		"--fail-on doesn't count them. In a copy, switch off any that could do something real, such as take a payment", what, firstFive(shown)))
+}
+
+// firstFive joins the first five names, and counts the rest.
+func firstFive(names []string) string {
+	if len(names) > 5 {
+		names = append(slices.Clone(names[:5]), fmt.Sprintf("%d more", len(names)-5))
+	}
+	return joinAnd(names)
 }
 
 func (e *env) magentoEmail(p string) {
@@ -211,78 +252,221 @@ func (e *env) magentoCron(p string) {
 	})
 }
 
+// Settings that say how a payment method runs from outside its own group, or
+// under names of their own.
+const (
+	paypalFlag     = "paypal/wpp/sandbox_flag"
+	payflowFlag    = "payment/payflowpro/sandbox_flag"
+	mollieSwitch   = "payment/mollie_general/enabled"
+	mollieMode     = "payment/mollie_general/type"
+	buckarooSwitch = "buckaroo_magento2/account/active"
+)
+
+// paypalFlags names the setting that puts each of PayPal's methods in sandbox,
+// the only mode Magento reads for them.
+var paypalFlags = map[string]string{
+	"paypal_express": paypalFlag, "wps_express": paypalFlag, "hosted_pro": paypalFlag,
+	"payflowpro": payflowFlag, "paypal_payment_pro": payflowFlag,
+	"payflow_link": "payment/payflow_link/sandbox_flag", "payflow_advanced": "payment/payflow_advanced/sandbox_flag",
+}
+
+// startsOff are the settings that count as off where no row sets them: those
+// flags, so that PayPal is live, and Buckaroo's account. They stand here as rows
+// of the default scope, which the database's own replace. Another module's
+// missing mode stands for no mode: the module may start in test mode, but then a
+// file of the shop's, or its environment, can say live.
+var startsOff = func() (rows [][]string) {
+	for _, path := range append(slices.Compact(slices.Sorted(maps.Values(paypalFlags))), buckarooSwitch) {
+		rows = append(rows, []string{path, "0", "default", "0"})
+	}
+	return rows
+}()
+
+// sharedModes names the group in which a payment module keeps one mode, or one
+// switch, for all its methods, by the first word of their codes.
+var sharedModes = map[string]string{
+	"adyen":     "adyen_abstract",            // its demo_mode
+	"braintree": "braintree",                 // its environment
+	"stripe":    "stripe_payments_basic",     // its stripe_mode
+	"buckaroo":  "buckaroo_magento2_account", // whether the account is on: each method has its own mode
+}
+
+// reNoMode matches the methods with no mode to ask for: Magento's offline ones,
+// and those that work only beside another method, which has it: saved cards,
+// PayPal's extra buttons, and its billing agreements, which Magento turns on by
+// itself, also in a shop without PayPal.
+var reNoMode = regexp.MustCompile(`^(?:free|checkmo|banktransfer|cashondelivery|purchaseorder|companycredit|` +
+	`payflow_express|paypal_billing_agreement|.+_(?:vault|bml))$`)
+
+// methodSetting is what a row of core_config_data sets for a payment method.
+type methodSetting struct{ method, key string }
+
+// methodSettings says which settings of which payment methods a path holds, in
+// any letter case, as the server finds them.
+func methodSettings(path string) []methodSetting {
+	path = strings.ToLower(path)
+	switch path {
+	case mollieSwitch: // Mollie's methods are on by default, and this one setting turns them all off
+		return []methodSetting{{"mollie_general", "active"}}
+	case mollieMode:
+		return []methodSetting{{"mollie_general", "mode"}}
+	case buckarooSwitch:
+		return []methodSetting{{"buckaroo_magento2_account", "enabled"}}
+	}
+	var out []methodSetting
+	for method, flag := range paypalFlags {
+		if path == flag {
+			out = append(out, methodSetting{method, "sandbox_flag"})
+		}
+	}
+	parts := strings.SplitN(path, "/", 3)
+	if len(parts) != 3 || parts[0] != "payment" || reNoMode.MatchString(parts[1]) {
+		return out
+	}
+	method, key := parts[1], parts[2]
+	if strings.HasPrefix(method, "mollie_") || paypalFlags[method] != "" && key != "active" {
+		return out // their modules read no mode there
+	}
+	return append(out, methodSetting{method, key})
+}
+
+// sharedMode names the group in which a method's module keeps one mode for all
+// its methods, or nothing if it has none, or if the method is that group.
+func sharedMode(method string) string {
+	module, _, _ := strings.Cut(method, "_")
+	if group := sharedModes[module]; group != method {
+		return group
+	}
+	return ""
+}
+
+// ownMode is liveMode for a payment method's own settings. Buckaroo's methods
+// have their mode in the switch itself: 1 is test, and any other that's on live.
+func ownMode(method string, own map[string]string) (live, known bool) {
+	if strings.HasPrefix(method, "buckaroo_magento2_") {
+		return strings.TrimSpace(own["active"]) != "1", true
+	}
+	return liveMode(own)
+}
+
+// scopeSettings are a payment method's settings in one scope: its own, and those
+// of the group that sharedMode names.
+type scopeSettings struct{ own, module map[string]string }
+
+// over lays a scope's settings over the ones it inherits.
+func (s scopeSettings) over(inherited scopeSettings) scopeSettings {
+	out := scopeSettings{maps.Clone(inherited.own), maps.Clone(inherited.module)}
+	maps.Copy(out.own, s.own)
+	maps.Copy(out.module, s.module)
+	return out
+}
+
 // liveMethods names, in order, the payment methods that are active in live mode
-// in some scope, from rows of path, value, scope and scope_id. Each scope that
-// sets anything of a method is judged by itself, with what it inherits: a
-// website from the default scope, and a store view from the default scope and
-// from its website. The rows don't say which website that is, or whether it sets
-// the method at all, so a store view is judged over the default scope alone and
-// over each website that sets the method. A scope of another name counts as a
-// store view.
-func liveMethods(rows [][]string) []string {
-	type settings map[string]string
+// in some scope, and those that are active in one where nothing names their
+// mode, from rows of path, value, scope and scope_id. A method is live by a mode
+// of its own, or by its module's, and then the module's group is named, since
+// the mode is set there. One that is live in some scope isn't unknown in another.
+//
+// Each scope that sets anything of a method is judged by itself, with what it
+// inherits: a website from the default scope, and a store view from the default
+// scope and from its website. The rows don't say which website that is, or
+// whether it sets the method at all, so a store view is judged over the default
+// scope alone and over each website that sets the method. A scope of another
+// name counts as a store view.
+func liveMethods(rows [][]string) (live, unknown []string) {
 	type scopes struct {
-		def              settings
-		websites, stores map[string]settings
+		def              scopeSettings
+		websites, stores map[string]scopeSettings
 	}
+	empty := func() scopeSettings { return scopeSettings{map[string]string{}, map[string]string{}} }
 	methods := map[string]*scopes{}
-	for _, r := range rows {
-		parts := strings.SplitN(r[0], "/", 3)
-		if len(parts) != 3 {
-			continue
-		}
-		m := methods[parts[1]]
+	in := func(method string, row []string) scopeSettings {
+		m := methods[method]
 		if m == nil {
-			m = &scopes{settings{}, map[string]settings{}, map[string]settings{}}
-			methods[parts[1]] = m
+			m = &scopes{empty(), map[string]scopeSettings{}, map[string]scopeSettings{}}
+			methods[method] = m
 		}
-		own := m.def
-		if r[2] != "default" {
-			in, id := m.stores, r[2]+"/"+r[3]
-			if r[2] == "websites" {
-				in = m.websites
-			}
-			if in[id] == nil {
-				in[id] = settings{}
-			}
-			own = in[id]
+		if row[2] == "default" {
+			return m.def
 		}
-		own[parts[2]] = r[1]
+		of, id := m.stores, row[2]+"/"+row[3]
+		if row[2] == "websites" {
+			of = m.websites
+		}
+		if _, ok := of[id]; !ok {
+			of[id] = empty()
+		}
+		return of[id]
 	}
-	// judge lays a scope's own settings over the ones it inherits, and says
-	// whether the method is then active in live mode.
-	judge := func(inherited, own settings) (settings, bool) {
-		kv := settings{}
-		for k, v := range inherited {
-			kv[k] = v
+	rows = append(slices.Clone(startsOff), rows...)
+	for _, r := range rows {
+		for _, s := range methodSettings(r[0]) {
+			in(s.method, r).own[s.key] = r[1]
 		}
-		for k, v := range own {
-			kv[k] = v
-		}
-		live, known := liveMode(kv)
-		return kv, known && live && yes(kv["active"])
 	}
-	var names []string
+	byModule := map[string][]string{} // the methods that go by each group's mode
+	for name := range methods {
+		if group := sharedMode(name); group != "" {
+			byModule[group] = append(byModule[group], name)
+		}
+	}
+	for _, r := range rows {
+		for _, s := range methodSettings(r[0]) {
+			for _, name := range byModule[s.method] {
+				in(name, r).module[s.key] = r[1]
+			}
+		}
+	}
+
+	found, modeless := map[string]bool{}, map[string]bool{}
 	for name, m := range methods {
-		_, found := judge(nil, m.def)
-		parents := []settings{m.def}
+		anywhere := false
+		judge := func(s scopeSettings) {
+			if v, ok := s.module["enabled"]; off(s.own["active"]) || ok && off(v) {
+				return
+			}
+			byOwn, ownKnown := ownMode(name, s.own)
+			shared, sharedKnown := liveMode(s.module)
+			if byOwn {
+				found[name] = true
+			}
+			if shared {
+				found[sharedMode(name)] = true
+			}
+			anywhere = anywhere || byOwn || shared
+			if !ownKnown && !sharedKnown {
+				modeless[name] = true
+			}
+		}
+		// Hundreds of store views mostly set the same, so each kind is judged once.
+		// Where they all differ, the work grows with the websites times the store views.
+		parents, stores := map[string]scopeSettings{"": m.def}, map[string]scopeSettings{}
 		for _, own := range m.websites {
-			kv, live := judge(m.def, own)
-			parents = append(parents, kv)
-			found = found || live
+			s := own.over(m.def)
+			parents[fmt.Sprint(s)] = s
 		}
 		for _, own := range m.stores {
-			for _, parent := range parents {
-				if found {
-					break
-				}
-				_, found = judge(parent, own)
+			stores[fmt.Sprint(own)] = own
+		}
+		for _, parent := range parents {
+			judge(parent)
+			for _, own := range stores {
+				judge(own.over(parent))
 			}
 		}
-		if found {
-			names = append(names, name)
+		if anywhere {
+			delete(modeless, name)
 		}
 	}
-	sort.Strings(names)
-	return names
+	return slices.Sorted(maps.Keys(found)), slices.Sorted(maps.Keys(modeless))
+}
+
+// off reports whether a payment method's active setting is off. Magento takes
+// every other number as on: some modules save 2 for live, beside 1 for test.
+func off(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "", "0", "no", "false", "off":
+		return true
+	}
+	return false
 }

@@ -8,6 +8,89 @@ import (
 	"testing"
 )
 
+// magentoTables returns the statements that make the tables of a small Magento
+// shop under a prefix.
+func magentoTables(prefix string) []string {
+	return []string{
+		"CREATE TABLE " + prefix + "core_config_data (config_id INT NOT NULL AUTO_INCREMENT PRIMARY KEY, scope VARCHAR(8) NOT NULL DEFAULT 'default', " +
+			"scope_id INT NOT NULL DEFAULT 0, path VARCHAR(255) NOT NULL, value TEXT, UNIQUE KEY scope_path (scope, scope_id, path))",
+		"CREATE TABLE " + prefix + "eav_attribute (attribute_id INT NOT NULL PRIMARY KEY)",
+		"CREATE TABLE " + prefix + "sales_order (entity_id INT NOT NULL PRIMARY KEY)",
+	}
+}
+
+// TestScanFindsWhatStandsElsewhere scans databases with one live payment method
+// whose mode stands in another setting than its own.
+func TestScanFindsWhatStandsElsewhere(t *testing.T) {
+	config := func(prefix string, pairs ...string) string {
+		var rows []string
+		for i := 0; i < len(pairs); i += 2 {
+			rows = append(rows, "('"+pairs[i]+"', '"+pairs[i+1]+"')")
+		}
+		return "INSERT INTO " + prefix + "core_config_data (path, value) VALUES " + strings.Join(rows, ", ")
+	}
+	pays := func(item string) effect { return effect{Label: "take live payments", Item: item, Severity: "high"} }
+	for _, c := range []struct {
+		name       string
+		statements []string
+		want       effect
+	}{
+		{"paypal_express", append(magentoTables(""), config("", "payment/paypal_express/active", "1", "paypal/wpp/sandbox_flag", "0")), pays("payment/paypal_express")},
+		{"paypal_no_flag", append(magentoTables(""), config("", "payment/payflowpro/active", "1")), pays("payment/payflowpro")},
+		{"adyen", append(magentoTables(""), config("", "payment/adyen_cc/active", "1", "payment/adyen_abstract/demo_mode", "0")), pays("payment/adyen_abstract")},
+		{"mollie", append(magentoTables(""), config("", "payment/mollie_general/enabled", "1", "payment/mollie_general/type", "live")), pays("payment/mollie_general")},
+		{"buckaroo", append(magentoTables(""), config("", "buckaroo_magento2/account/active", "1", "payment/buckaroo_magento2_ideal/active", "2")), pays("payment/buckaroo_magento2_ideal")},
+		{"on_as_2", append(magentoTables(""), config("", "payment/zz_card/active", "2", "payment/zz_card/sandbox_flag", "0")), pays("payment/zz_card")},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dsn := makeDatabase(t, "prodmask_cli_fixture_else_"+c.name, c.statements...)
+			code, res, said := scanJSON(t, dsn, "--fail-on", c.want.Severity)
+			if code != ExitFindings || !slices.Contains(res.SideEffects, c.want) {
+				t.Errorf("status %d, want %d and %+v among %+v\n%s", code, ExitFindings, c.want, res.SideEffects, said)
+			}
+		})
+	}
+}
+
+// TestScanSaysWhatItCannotTell scans databases where a payment method is on and
+// nothing the scan knows names its mode, where PayPal is in sandbox by Magento's
+// shared setting, and where a second Magento shop stands beside the first. The
+// report's warnings say so, and the gate passes.
+func TestScanSaysWhatItCannotTell(t *testing.T) {
+	unknown := func(what, names string) string {
+		return "could not tell whether these " + what + " are live, since no setting the scan knows names their mode: " + names +
+			". --fail-on doesn't count them. In a copy, switch off any that could do something real, such as take a payment"
+	}
+	for _, c := range []struct {
+		name       string
+		statements []string
+		code       int
+		want       []string
+	}{
+		{"magento_paypal_sandbox", append(magentoTables(""),
+			"INSERT INTO core_config_data (path, value) VALUES ('payment/paypal_express/active', '1'), ('paypal/wpp/sandbox_flag', '1')"), ExitOK, nil},
+		{"magento_two_shops", append(append(magentoTables("a_"), magentoTables("b_")...),
+			"INSERT INTO a_core_config_data (path, value) VALUES ('payment/klarna_kp/active', '1')",
+			"INSERT INTO b_core_config_data (path, value) VALUES ('payment/zz_card/active', '1'), ('payment/zz_card/sandbox_flag', '0')"), ExitOK,
+			[]string{"this database holds 2 Magento shops, and the checks made for Magento cover only the one of a_core_config_data, not b_core_config_data",
+				unknown("Magento payment methods", "klarna_kp")}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dsn := makeDatabase(t, "prodmask_cli_fixture_tell_"+c.name, c.statements...)
+			code, res, said := scanJSON(t, dsn, "--fail-on", "high")
+			var warnings []string
+			for _, w := range res.Warnings {
+				if !strings.Contains(w, "user can change") { // the tests' own login
+					warnings = append(warnings, w)
+				}
+			}
+			if code != c.code || !slices.Equal(warnings, c.want) || slices.ContainsFunc(res.SideEffects, func(e effect) bool { return e.Label == "take live payments" }) {
+				t.Errorf("status %d, want %d, with warnings\n%q, want\n%q, and side effects %+v\n%s", code, c.code, warnings, c.want, res.SideEffects, said)
+			}
+		})
+	}
+}
+
 // TestScanWithoutIndexes scans a shop whose tables lost their indexes, as a bad
 // import leaves them. Its settings are read all the same. The checks that would
 // read all of its posts are left out, and count for a gate they could matter to.

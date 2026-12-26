@@ -533,8 +533,9 @@ type Unfinished struct {
 
 // Why something was left unread, where no statement failed.
 const (
-	NoIndex = "no index" // it would have read a whole big table
-	NoRight = "no right" // the login's
+	NoIndex = "no index"      // it would have read a whole big table
+	NoRight = "no right"      // the login's
+	TooMany = "too many rows" // more than one read takes
 )
 
 // PartOfDatabase says why a scan may not have seen all of the database, or

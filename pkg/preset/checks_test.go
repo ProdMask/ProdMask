@@ -231,6 +231,12 @@ func TestMagentoScopes(t *testing.T) {
 			set("websites", "1", "sandbox_flag", "0"), set("stores", "1", "active", "1")}, true},
 		{"on at the default scope, live at a store view", [][]string{
 			set("default", "0", "active", "1"), set("stores", "1", "sandbox_flag", "0")}, true},
+		{"sandbox at the default scope, live at a store view", [][]string{
+			set("default", "0", "active", "1"), set("default", "0", "sandbox_flag", "1"), set("stores", "1", "sandbox_flag", "0")}, true},
+		// The store view may belong to another website than the one in sandbox.
+		{"off but live at the default scope, in sandbox at a website, on at a store view", [][]string{
+			set("default", "0", "active", "0"), set("default", "0", "sandbox_flag", "0"),
+			set("websites", "1", "sandbox_flag", "1"), set("stores", "1", "active", "1")}, true},
 		{"live at the default scope alone", [][]string{
 			set("default", "0", "active", "1"), set("default", "0", "sandbox_flag", "0")}, true},
 		{"live at a website alone", [][]string{
@@ -345,7 +351,8 @@ func TestFailedReads(t *testing.T) {
 		}, 4, []read{
 			{"FROM `store`", none, ""},
 			{"attribute_code", critical, "could not read Magento attribute codes: timed out"},
-			{"path LIKE 'payment/%'", high, "could not read Magento payment settings: timed out"},
+			{"OR path IN ('paypal/wpp/sandbox_flag', 'payment/mollie_general/enabled', 'payment/mollie_general/type', 'buckaroo_magento2/account/active') LIMIT", high,
+				"could not read Magento payment settings: timed out"},
 			{"system/smtp/disable", medium, "could not read Magento's email setting: timed out"},
 			{"send_email = 1", high, "could not count queued order emails: timed out"},
 			{"SELECT COUNT(*) FROM `cron_schedule`", medium, "could not count pending cron jobs: timed out"},
@@ -471,6 +478,43 @@ func lostKey(whole, res *Result) string {
 		}
 	}
 	return ""
+}
+
+// TestTooManySettings checks that settings past the most a check reads aren't
+// passed as if they had been read.
+func TestTooManySettings(t *testing.T) {
+	const methods = "read only the first 100,000 payment settings of core_config_data, so a live payment method can be missing from this report"
+	for _, c := range []struct {
+		name      string
+		tables    map[string][]string
+		text      string // in the statement
+		rows      int
+		row, last []string
+		want      string
+	}{
+		{"Magento, as many as are read", magentoShop("", map[string][]string{}), "LIMIT 100001", 100000, []string{"payment/card/active", "0", "stores", "1"}, nil, ""},
+		{"Magento, one more", magentoShop("", map[string][]string{}), "LIMIT 100001", 100001, []string{"payment/card/active", "0", "stores", "1"}, nil, methods},
+	} {
+		rows := slices.Repeat([][]string{c.row}, c.rows)
+		if c.last != nil {
+			rows[c.rows-1] = c.last
+		}
+		res := detectOn(t, schemaOf(c.tables), answer{text: c.text, rows: rows})
+		var warnings []string
+		for _, w := range res.Warnings {
+			if strings.HasPrefix(w, "read only") {
+				warnings = append(warnings, w)
+			}
+		}
+		var want []string
+		var unfinished []model.Unfinished
+		if c.want != "" {
+			want, unfinished = []string{c.want}, []model.Unfinished{{What: "platform read", CouldHide: model.SeverityHigh, Why: "too many rows"}}
+		}
+		if !slices.Equal(warnings, want) || !slices.Equal(res.Unfinished, unfinished) {
+			t.Errorf("%s: warnings %q and unfinished %v, want %q and %v", c.name, warnings, res.Unfinished, want, unfinished)
+		}
+	}
 }
 
 // TestWithoutIndexes checks a WordPress whose tables lost their indexes, as a

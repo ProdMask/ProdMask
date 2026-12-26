@@ -34,7 +34,7 @@ See a [sample report](https://prodmask.com/sample-report) from test databases fi
   * IBANs, card numbers, password hashes, and plaintext passwords.
   * ~60+ API key and token formats (Stripe, AWS, GitHub, Slack, Discord, Telegram, Google OAuth, Paddle, Postman, and more), keys labelled `apikey`, and credentials inside URLs and `Authorization` headers ([what counts](docs/credentials.md)), including inside JSON and PHP-serialized values.
 * **What staging would do to real people:**
-  * Payment gateways enabled in live mode (such as Stripe or Braintree).
+  * Payment gateways enabled in live mode (such as Stripe, PayPal or Braintree).
   * Mail settings configured to reach real customer or staff inboxes.
   * Active webhooks and scheduled remote backups (such as UpdraftPlus to S3).
   * Scheduled subscription renewals, pending cron jobs, and queued workers.
@@ -44,7 +44,7 @@ A column is found by its name or by its values. The names the scan knows are Eng
 
 Reports list table, column, key, and JSON path names with counts and categories, never sampled values. Key names that embed personal data or act as user-keyed maps are collapsed into patterns (such as `um_email_as_username_*`) or replaced with `(key hidden)` ([which keys are hidden](docs/config.md#keys-the-scan-doesnt-show)).
 
-Preset rules cover Magento 2.4 Open Source and Adobe Commerce with or without table prefixes; live DB CI tests run against a trimmed, unprefixed 2.4 schema.
+Preset rules cover Magento 2.4 Open Source and Adobe Commerce with or without table prefixes; live DB CI tests run against a trimmed, unprefixed 2.4 schema. Of several shops in one database, the one with the shortest table prefix is checked, and the report names the others.
 
 ## Try it on the fake shop
 
