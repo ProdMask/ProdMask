@@ -155,7 +155,7 @@ func morphPairs(t *model.Table) [][2]string {
 		}
 		base := strings.TrimSuffix(c.Name, c.Name[len(c.Name)-5:])
 		id := t.Column(base + "_id")
-		if id == nil || inPrimaryKey(t, id.Name) {
+		if id == nil || id == t.SinglePK() {
 			continue // e.g. wp_comments.comment_type next to its own key comment_ID
 		}
 		out = append(out, [2]string{c.Name, id.Name})
@@ -255,15 +255,6 @@ func (in *Inferrer) Relationships() []model.Relationship {
 		}
 	}
 	return out
-}
-
-func inPrimaryKey(t *model.Table, column string) bool {
-	for _, c := range t.PrimaryKey {
-		if strings.EqualFold(c, column) {
-			return true
-		}
-	}
-	return false
 }
 
 func hasColumns(t *model.Table, cols []string) bool {

@@ -351,7 +351,7 @@ func TestFailedReads(t *testing.T) {
 			{"SELECT COUNT(*) FROM `cron_schedule`", medium, "could not count pending cron jobs: timed out"},
 			{"ORDER BY COUNT(*) DESC, job_code LIMIT 5", none, ""},
 		}},
-		{"Laravel", map[string][]string{"migrations": {"migration", "batch"}, "jobs": {"queue"}}, nil, []answer{
+		{"Laravel", map[string][]string{"migrations": {"migration", "batch"}, "jobs": {"queue", "payload"}}, nil, []answer{
 			{text: "SELECT COUNT(*) FROM `jobs`", rows: [][]string{{"8"}}},
 		}, 1, []read{
 			{"FROM `migrations`", none, ""},

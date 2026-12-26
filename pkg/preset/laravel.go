@@ -10,6 +10,14 @@ import (
 
 const lv = "laravel"
 
+// laravelColumns are columns that some of Laravel's own tables always have. An
+// app may use these tables' names for data of its own, such as a job board's
+// jobs or a gym's sessions.
+var laravelColumns = map[string][]string{
+	"sessions": {"payload", "last_activity"}, "jobs": {"queue", "payload"}, "cache": {"key", "value"},
+	"failed_jobs": {"connection", "queue", "payload"},
+}
+
 // laravel handles Laravel applications, recognised by their migrations
 // table, including the tables of first-party packages (Cashier, Passport,
 // Sanctum, Telescope, Pulse).
@@ -47,10 +55,12 @@ func (e *env) laravel() bool {
 		"oauth_refresh_tokens":   "OAuth refresh tokens",
 		"oauth_auth_codes":       "OAuth authorisation codes",
 	} {
-		e.action(t, "truncate", why)
+		if e.has(t, laravelColumns[t]...) {
+			e.action(t, "truncate", why)
+		}
 	}
 
-	if e.off == nil && e.has("jobs", "queue") {
+	if e.off == nil && e.has("jobs", laravelColumns["jobs"]...) {
 		total, err := e.count(model.SeverityMedium, "SELECT COUNT(*) FROM `jobs`")
 		if err != nil {
 			e.warn(fmt.Sprintf("could not count queued jobs: %s", dbconn.ErrorText(err)))

@@ -4,6 +4,8 @@ These are the changes that can change a build's result: findings that appear, go
 
 ## Unreleased
 
+On Laravel, a table named `sessions`, `jobs`, `failed_jobs` or `cache` is now taken for Laravel's own only when it has that table's columns. Until now the starter config emptied an app's own table with such a name, such as a job board's `jobs`, and a `queue` column in it made its rows count as queued jobs. Links by type and ID are now found where the ID is part of a longer primary key, as in the role tables of spatie's and Laratrust's packages.
+
 `leak-check compare --dump --fail-on` now fails on every dump that looks cut short: with status 1, or with 3 as before when a real value at or above `--fail-on` turns up. Until now it could pass one, such as where the dump stopped once every column the hash file names was read. For a file cut on purpose, `--fail-except "the rest of the dump"` accepts the cut, as in `scan --dump`. A command that already has those words, for a hash file made from a cut dump, accepts a cut in the dump it reads too, so there such a dump can still pass, now with a line on standard error. A table that's stopped or not in the dump still needs its own name.
 
 Laravel's queues, Magento's cron jobs and WooCommerce's scheduled actions with equal counts are now listed in the order of their names. Until now the server chose their order, and with it which three a report names, so two scans of the same data could give different reports. A `--fail-on` gate's outcome doesn't change.

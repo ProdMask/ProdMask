@@ -49,10 +49,10 @@ func TestEqualCounts(t *testing.T) {
 		// The three lists.
 		"CREATE TABLE wp_actionscheduler_actions (hook varchar(191), status varchar(20))",
 		"CREATE TABLE cron_schedule (job_code varchar(255), status varchar(7))",
-		"CREATE TABLE jobs (queue varchar(255), status varchar(20))",
+		"CREATE TABLE jobs (queue varchar(255), status varchar(20), payload longtext)",
 		"INSERT INTO wp_actionscheduler_actions VALUES " + strings.Join(rows, ", "),
 		"INSERT INTO cron_schedule VALUES " + strings.Join(rows, ", "),
-		"INSERT INTO jobs VALUES " + strings.Join(rows, ", "),
+		"INSERT INTO jobs (queue, status) VALUES " + strings.Join(rows, ", "),
 	} {
 		if _, err := conn.ExecContext(ctx, s); err != nil {
 			t.Fatalf("build the tables: %v", err)
