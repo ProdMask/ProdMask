@@ -38,6 +38,7 @@ func (e *env) magento() bool {
 	if len(shops) > 1 {
 		e.warn(fmt.Sprintf("this database holds %d Magento shops, and the checks made for Magento cover only the one of %s, not %s",
 			len(shops), shops[0], firstFive(shops[1:])))
+		e.res.Unfinished = append(e.res.Unfinished, model.Unfinished{What: model.OtherShops, CouldHide: model.SeverityCritical, Why: model.OneShop})
 	}
 	p := strings.TrimSuffix(shops[0], "core_config_data")
 	if p != "" {

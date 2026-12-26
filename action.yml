@@ -20,7 +20,7 @@ inputs:
     required: false
     default: high
   fail-except:
-    description: "What fail-on may leave out: \"the rest of the database\", for a login that may read only some tables on purpose."
+    description: "What fail-on may leave out, one value a line: \"the rest of the database\", for a login that may read only some tables on purpose, or \"other Magento shops\", when the shops that aren't checked are only old copies."
     required: false
     default: ""
   preset:

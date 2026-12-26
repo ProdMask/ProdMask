@@ -208,6 +208,9 @@ run_scan 0 auto "" "the rest of the database" >/dev/null
 check "fail-except reaches the command line as one argument" "the rest of the database" "$(except_arg)"
 run_scan 0 auto "" $'  the rest of the database \r\n\r\n' >/dev/null
 check "fail-except loses the spaces and carriage returns around a line" "[the rest of the database]" "[$(except_arg)]"
+two=$'the rest of the database\nother Magento shops'
+run_scan 0 auto "" "$two"$'\n' >/dev/null
+check "fail-except takes one value a line" "$two" "$(except_arg)"
 rm -f "$tmp/args"
 for limit in 30 "30s --dsn x" 1.5m -5s; do
 	check "timeout: $limit is refused" "prodmask action: timeout is a time such as 30s or 2m" "$(run_scan 0 auto "$limit")"

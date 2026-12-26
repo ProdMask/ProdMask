@@ -277,8 +277,9 @@ func TestSecondMagentoShop(t *testing.T) {
 		if want := []string{"this database holds 2 Magento shops, and the checks made for Magento cover only the one of " + config + ", not " + copied}; !slices.Equal(res.Warnings, want) {
 			t.Errorf("warnings %q, want %q", res.Warnings, want)
 		}
-		if len(res.Platforms) != 1 || res.Platforms[0].Prefix != c.shop {
-			t.Errorf("%s beside %s: platforms %v", config, copied, res.Platforms)
+		if want := []model.Unfinished{{What: "other Magento shops", CouldHide: model.SeverityCritical, Why: "only one is checked"}}; len(res.Platforms) != 1 ||
+			res.Platforms[0].Prefix != c.shop || !slices.Equal(res.Unfinished, want) {
+			t.Errorf("%s beside %s: platforms %v and unfinished %v", config, copied, res.Platforms, res.Unfinished)
 		}
 		// The links of both go by their prefixes, and nothing else does by the other's.
 		if judged := strings.Join(res.Prefixes, " "); judged != c.shop || !slices.Equal(res.OtherPrefixes, []string{c.other}) {

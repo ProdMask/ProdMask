@@ -298,7 +298,8 @@ func TestUnfinishedNoColumns(t *testing.T) {
 }
 
 // TestDumpUnfinished checks that a dump's result has no list of reads that
-// weren't finished: its unread statements are listed on their own.
+// weren't finished, but for a second shop: its unread statements are listed on
+// their own.
 func TestDumpUnfinished(t *testing.T) {
 	res, _ := scanDump(t, "CREATE TABLE `wp_options` (`option_id` int NOT NULL, `option_name` varchar(191), `option_value` longtext, PRIMARY KEY (`option_id`));\n"+
 		"CREATE TABLE `wp_posts` (`ID` int NOT NULL, `post_type` varchar(20), `post_title` text, PRIMARY KEY (`ID`));\n"+

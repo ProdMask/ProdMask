@@ -511,6 +511,7 @@ func RunDump(ctx context.Context, open func() (io.ReadCloser, error), opts DumpO
 	res.Platforms = d.pr.Platforms
 	res.SideEffects = d.pr.SideEffects
 	res.Warnings = append(res.Warnings, d.pr.Warnings...)
+	res.Unfinished = append(res.Unfinished, d.pr.Unfinished...)
 
 	d.metas = map[string]*preset.MetaTable{}
 	for _, t := range d.schema.Tables {

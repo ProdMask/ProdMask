@@ -26,7 +26,7 @@ type dumpScan struct {
 	noColor        bool
 	threshold      model.Severity
 	failOn         string
-	cutOK          bool // a dump that looks cut short doesn't fail the gate
+	except         []string // --fail-except's
 }
 
 // dumpProgress is the progress line of a read of a dump: the pass of passes,
@@ -137,7 +137,7 @@ func runScanDump(ctx context.Context, env *Env, d dumpScan) int {
 		fmt.Fprintln(stderr, "prodmask: the dump could not be read to its end, so the report covers only what was read, by names alone. The check fails.")
 		return ExitError
 	}
-	return scanStatus(stderr, res, d.threshold, d.failOn, d.cutOK)
+	return scanStatus(stderr, res, d.threshold, d.failOn, d.except)
 }
 
 // unreadCounted is how many unread statements count against the gate: those

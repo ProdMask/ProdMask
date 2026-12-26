@@ -318,10 +318,11 @@ func TestScanDumpFlags(t *testing.T) {
 		{[]string{"--meta-sample-rows", "20"}, ExitUsage, "--meta-sample-rows doesn't go with --dump"},
 		{[]string{"--config-out", filepath.Join(t.TempDir(), "c.yml")}, ExitUsage, "--config-out doesn't go with --dump"},
 		{[]string{"--dsn", ""}, ExitUsage, "--dsn doesn't go with --dump"},
-		{[]string{"--fail-except", "t.id"}, ExitUsage, "prodmask scan: the value of --fail-except isn't valid: with --dump the only one it takes is \"the rest of the dump\"\n"},
+		{[]string{"--fail-except", "t.id"}, ExitUsage, "prodmask scan: the value of --fail-except isn't valid: with --dump it takes \"the rest of the dump\" and \"other Magento shops\"\n"},
 		{[]string{"--fail-except", "t.id", "--fail-except", "the rest of the dump"}, ExitUsage, "the value of --fail-except isn't valid"},
 		{[]string{"--fail-except", "the rest of the dump", "--fail-except", "t.id"}, ExitUsage, "the value of --fail-except isn't valid"},
 		{[]string{"--fail-except", ""}, ExitUsage, "the value of --fail-except isn't valid"},
+		{[]string{"--fail-except", "the rest of the dump", "--fail-except", "other Magento shops"}, ExitOK, ""},
 		{[]string{"--sample-rows", "0"}, ExitUsage, "--sample-rows"},
 		{[]string{"--out", existing}, ExitUsage, "already exists"},
 		{[]string{"--out", existing, "--force"}, ExitOK, ""},
@@ -340,9 +341,9 @@ func TestScanDumpFlags(t *testing.T) {
 		{[]string{"--dump", "-"}, "--dump needs a file's path"},
 		{[]string{"--dump", ""}, "--dump is empty"},
 		{[]string{"--database", "x"}, "--database goes with --dump"},
-		{[]string{"--fail-except", "the rest of the dump"}, "without --dump the only one it takes is \"the rest of the database\""},
-		{[]string{"--fail-except", "the rest of the database", "--fail-except", "users"}, "without --dump the only one it takes is"},
-		{[]string{"--dump", "x.sql", "--fail-except", "the rest of the database"}, "with --dump the only one it takes is \"the rest of the dump\""},
+		{[]string{"--fail-except", "the rest of the dump"}, "without --dump it takes \"the rest of the database\" and \"other Magento shops\""},
+		{[]string{"--fail-except", "the rest of the database", "--fail-except", "users"}, "without --dump it takes"},
+		{[]string{"--dump", "x.sql", "--fail-except", "the rest of the database"}, "with --dump it takes \"the rest of the dump\" and"},
 	} {
 		code, stdout, stderr := scanDump(t, c.args...)
 		if code != ExitUsage || stdout != "" || !strings.Contains(stderr, c.want) {
@@ -365,7 +366,7 @@ func TestScanDumpFlags(t *testing.T) {
 	_, _, help := run(New("1.2.3"), "scan", "-h")
 	for _, s := range []string{"-dump string", "-database string", "reads the file twice", "side effects", "IDENTIFIED BY",
 		"looks cut short, unless --fail-except \"the rest of the dump\" is given", "a failed or skipped read that could hide a finding",
-		"\"the rest of the database\", for a login", "\"the rest of the dump\", with --dump"} {
+		"\"the rest of the database\", for a login", "\"the rest of the dump\", with --dump", "\"other Magento shops\", when the shops that aren't checked are only old copies"} {
 		if !strings.Contains(help, s) {
 			t.Errorf("scan -h has no %q", s)
 		}

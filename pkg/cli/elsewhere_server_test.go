@@ -103,7 +103,8 @@ func TestScanFindsWhatStandsElsewhere(t *testing.T) {
 // nothing the scan knows names its mode, where PayPal is in sandbox, by the settings
 // its plugin uses today or by Magento's shared one, and where a second Magento shop
 // stands beside the first. The report's warnings say so. The gate counts only the
-// services' keys, which are findings themselves.
+// second shop, since nothing looked at its settings, and the services' keys, which
+// are findings themselves.
 func TestScanSaysWhatItCannotTell(t *testing.T) {
 	const options = "INSERT INTO wp_options (option_name, option_value) VALUES "
 	var many []string // more settings that name a mode than one read takes
@@ -133,7 +134,7 @@ func TestScanSaysWhatItCannotTell(t *testing.T) {
 			"('woocommerce-ppcp-data-common', '"+phpArray("merchant_connected", "b:1;", "sandbox_merchant", "b:1;")+"')"), ExitOK, nil},
 		{"magento_two_shops", append(append(magentoTables("a_"), magentoTables("b_")...),
 			"INSERT INTO a_core_config_data (path, value) VALUES ('payment/klarna_kp/active', '1')",
-			"INSERT INTO b_core_config_data (path, value) VALUES ('payment/zz_card/active', '1'), ('payment/zz_card/sandbox_flag', '0')"), ExitOK,
+			"INSERT INTO b_core_config_data (path, value) VALUES ('payment/zz_card/active', '1'), ('payment/zz_card/sandbox_flag', '0')"), ExitError,
 			[]string{"this database holds 2 Magento shops, and the checks made for Magento cover only the one of a_core_config_data, not b_core_config_data",
 				unknown("Magento payment methods", "klarna_kp")}},
 	} {

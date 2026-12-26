@@ -44,7 +44,7 @@ A column is found by its name or by its values. The names the scan knows are Eng
 
 Reports list table, column, key, and JSON path names with counts and categories, never sampled values. Key names that embed personal data or act as user-keyed maps are collapsed into patterns (such as `um_email_as_username_*`) or replaced with `(key hidden)` ([which keys are hidden](docs/config.md#keys-the-scan-doesnt-show)).
 
-Preset rules cover Magento 2.4 Open Source and Adobe Commerce with or without table prefixes; live DB CI tests run against a trimmed, unprefixed 2.4 schema. Of several shops in one database, the one with the shortest table prefix is checked, and the report names the others.
+Preset rules cover Magento 2.4 Open Source and Adobe Commerce with or without table prefixes; live DB CI tests run against a trimmed, unprefixed 2.4 schema. Of several shops in one database, the one with the shortest table prefix is checked, and the report names the others. `--fail-on` then fails, unless `--fail-except "other Magento shops"` accepts it, for when those others are only old copies. One that's in use can be checked by itself first, in a database that holds its tables alone.
 
 ## Try it on the fake shop
 
@@ -263,7 +263,7 @@ Pin the action to a release tag. It downloads that release, verifies it against 
     fail-on: high
 ```
 
-The step also fails, with status 1, when the scan couldn't look; its log says why. For a login that may read only some tables on purpose, set `fail-except` to `the rest of the database`.
+The step also fails, with status 1, when the scan couldn't look; its log says why. For a login that may read only some tables on purpose, set `fail-except` to `the rest of the database`. It takes one value a line, and `other Magento shops` too.
 
 In a **private** repository, the Markdown report is written to the job summary automatically and can be uploaded as an artifact:
 

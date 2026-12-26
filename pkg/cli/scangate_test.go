@@ -177,6 +177,34 @@ func TestScanFindsCrowdedOutSettings(t *testing.T) {
 	}
 }
 
+// TestScanDumpOfTwoShops scans a dump of a Magento shop and an older copy of it.
+// Only one gets the checks made for Magento, so every gate fails, until it's told
+// of the other.
+func TestScanDumpOfTwoShops(t *testing.T) {
+	var sql strings.Builder
+	for _, prefix := range []string{"", "old_"} {
+		for _, create := range magentoTables(prefix) {
+			sql.WriteString(create + ";\n")
+		}
+	}
+	path := writeDump(t, dumpHead+sql.String()+"INSERT INTO sales_order VALUES (1);\n")
+	const says = "prodmask: this database holds more than one Magento shop, and only one got the checks made for Magento, so the check at --fail-on "
+	for _, c := range []struct {
+		flags []string
+		code  int
+		said  string
+	}{
+		{[]string{"--fail-on", "high"}, ExitError, says + "high is incomplete and the gate fails: see the report. If the others are only old copies, add --fail-except \"other Magento shops\".\n"},
+		{[]string{"--fail-on", "high", "--fail-except", "other Magento shops"}, ExitOK, says + "high covers only that one in full: see the report.\n"},
+		{[]string{"--fail-on", "critical"}, ExitError, says + "critical is incomplete and the gate fails: see the report. If the others are only old copies, add --fail-except \"other Magento shops\".\n"},
+	} {
+		code, stdout, stderr := scanDump(t, append([]string{"--dump", path}, c.flags...)...)
+		if code != c.code || stderr != c.said || !strings.Contains(strings.Join(strings.Fields(stdout), " "), "cover only the one of core_config_data, not old_core_config_data") {
+			t.Errorf("%q: status %d, want %d, and it says\n%swant\n%s\n%s", c.flags, code, c.code, stderr, c.said, stdout)
+		}
+	}
+}
+
 // TestScanDumpNothingToJudge scans dumps that hold no table to judge, which a
 // gate fails, and two that do.
 func TestScanDumpNothingToJudge(t *testing.T) {
@@ -304,6 +332,8 @@ func TestScanStatus(t *testing.T) {
 	rest := model.Unfinished{What: "the rest of the database", CouldHide: critical, Why: "no right"}
 	unasked := model.Unfinished{What: "the rest of the database", CouldHide: critical, Why: "timed out"}
 	partly := model.Result{Tables: listed("table"), Unfinished: []model.Unfinished{rest}}
+	shops := model.Unfinished{What: "other Magento shops", CouldHide: critical, Why: "only one is checked"}
+	const twoShops = "prodmask: this database holds more than one Magento shop, and only one got the checks made for Magento, so the check at --fail-on high "
 	for _, c := range []struct {
 		name   string
 		res    model.Result
@@ -363,27 +393,46 @@ func TestScanStatus(t *testing.T) {
 			"prodmask: the dump looks cut short, so the check at --fail-on high is incomplete and the gate fails: see the report. For a file cut on purpose, such as one piece of a split dump, add --fail-except \"the rest of the dump\".\n"},
 		{"the same with no tables", model.Result{Dump: &model.DumpInfo{CutShort: true}}, high, ExitError,
 			"prodmask: the dump holds no tables of this database, so the --fail-on high gate fails.\n"},
+		{"two Magento shops", model.Result{Tables: listed("table"), Unfinished: []model.Unfinished{shops}}, high, ExitError,
+			twoShops + "is incomplete and the gate fails: see the report. If the others are only old copies, add --fail-except \"other Magento shops\".\n"},
+		{"two Magento shops, and a finding", model.Result{Tables: listed("table"), Summary: found(high), Unfinished: []model.Unfinished{shops}}, high, ExitFindings,
+			"prodmask: found high-severity items (--fail-on high)\n"},
+		{"two Magento shops in a dump", model.Result{Dump: &model.DumpInfo{}, Tables: listed("table"), Unfinished: []model.Unfinished{shops}}, high, ExitError,
+			twoShops + "is incomplete and the gate fails: see the report. If the others are only old copies, add --fail-except \"other Magento shops\".\n"},
 	} {
 		var b strings.Builder
-		if code := scanStatus(&b, &c.res, c.failOn, c.failOn.String(), false); code != c.code || b.String() != c.said {
+		if code := scanStatus(&b, &c.res, c.failOn, c.failOn.String(), nil); code != c.code || b.String() != c.said {
 			t.Errorf("%s: status %d, want %d, and it says\n%swant\n%s", c.name, code, c.code, b.String(), c.said)
 		}
 	}
 
-	// --fail-except accepts the part a login doesn't see, and nothing else.
-	const restOf = "prodmask: the login isn't allowed to read the whole database, so the check at --fail-on high covers only what it may read: see the report.\n"
+	// --fail-except accepts what it names, in any case, and nothing else.
+	const (
+		restOf  = "prodmask: the login isn't allowed to read the whole database, so the check at --fail-on high covers only what it may read: see the report.\n"
+		oneShop = twoShops + "covers only that one in full: see the report.\n"
+		cut     = "prodmask: the dump looks cut short, so the check at --fail-on high covers only what the file holds: see the report.\n"
+	)
 	for _, c := range []struct {
 		name       string
 		unfinished []model.Unfinished
+		dump       *model.DumpInfo
+		except     []string
 		code       int
 		said       string
 	}{
-		{"the rest of the database", []model.Unfinished{rest}, ExitOK, restOf},
-		{"that, beside a table that wasn't read", []model.Unfinished{rest, table("timed out")}, ExitError, ""},
+		{"the rest of the database", []model.Unfinished{rest}, nil, []string{"The Rest of the Database"}, ExitOK, restOf},
+		{"the other shops", []model.Unfinished{shops}, nil, []string{"Other Magento shops"}, ExitOK, oneShop},
+		{"both", []model.Unfinished{rest, shops}, nil, []string{"other Magento shops", "the rest of the database"}, ExitOK, restOf + oneShop},
+		{"a cut dump and its shops", []model.Unfinished{shops}, &model.DumpInfo{CutShort: true}, []string{"the rest of the dump", "other Magento shops"}, ExitOK, oneShop + cut},
+		{"the rest, beside other shops", []model.Unfinished{rest, shops}, nil, []string{"the rest of the database"}, ExitError, ""},
+		{"the shops, with a login limited too", []model.Unfinished{rest, shops}, nil, []string{"other Magento shops"}, ExitError, ""},
+		{"the shops of a cut dump", []model.Unfinished{shops}, &model.DumpInfo{CutShort: true}, []string{"other Magento shops"}, ExitError, ""},
+		{"a cut dump, with two shops", []model.Unfinished{shops}, &model.DumpInfo{CutShort: true}, []string{"the rest of the dump"}, ExitError, ""},
+		{"all of it, beside a table that wasn't read", []model.Unfinished{rest, shops, table("timed out")}, nil, []string{"the rest of the database", "other Magento shops"}, ExitError, ""},
 	} {
 		var b strings.Builder
-		res := model.Result{Tables: listed("table"), Unfinished: c.unfinished}
-		if code := scanStatus(&b, &res, high, "high", true); code != c.code || c.said != "" && b.String() != c.said {
+		res := model.Result{Tables: listed("table"), Unfinished: c.unfinished, Dump: c.dump}
+		if code := scanStatus(&b, &res, high, "high", c.except); code != c.code || c.said != "" && b.String() != c.said {
 			t.Errorf("--fail-except for %s: status %d, want %d, and it says\n%swant\n%s", c.name, code, c.code, b.String(), c.said)
 		}
 	}

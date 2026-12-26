@@ -522,9 +522,14 @@ const (
 	UnfinishedRead  = "platform read"
 )
 
+// OtherShops is what a scan leaves out when a database holds several Magento
+// shops, since the checks made for Magento cover one. scan's --fail-except
+// accepts these words.
+const OtherShops = "other Magento shops"
+
 // Unfinished is one table or platform read that a scan couldn't finish.
 type Unfinished struct {
-	What string `json:"what"` // UnfinishedTable, UnfinishedRead or RestOfDatabase
+	What string `json:"what"` // UnfinishedTable, UnfinishedRead, RestOfDatabase or OtherShops
 	// CouldHide is the highest severity of what the read could have found. A
 	// table can hold anything, so it is critical for one.
 	CouldHide Severity `json:"could_hide"`
@@ -536,6 +541,7 @@ const (
 	NoIndex = "no index"      // it would have read a whole big table
 	NoRight = "no right"      // the login's
 	TooMany = "too many rows" // more than one read takes
+	OneShop = "only one is checked"
 )
 
 // PartOfDatabase says why a scan may not have seen all of the database, or

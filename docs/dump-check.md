@@ -105,14 +105,14 @@ It's an inference from what the file holds:
 | `--database NAME` | the database to scan, when the file holds tables of several |
 | `--sample-rows N` | rows judged of each table (default 300) |
 | `--no-samples` | judge names only, and read the file once |
-| `--fail-except "the rest of the dump"` | let a dump that [looks cut short](#a-dump-that-looks-cut-short) pass `--fail-on`; with `--dump`, the flag takes no other value |
+| `--fail-except "the rest of the dump"` | let a dump that [looks cut short](#a-dump-that-looks-cut-short) pass `--fail-on`; with `--dump`, the only other value it takes is `other Magento shops` |
 | `--preset`, `--format`, `--out`, `--force`, `--fail-on`, `--verbose`, `--no-color` | as for a database |
 
 These don't go with `--dump`, and give exit status 2: `--dsn` and `--project`, `--timeout` and `--meta-sample-rows` (which don't apply), `--config-out` (the starter config is for a copy made by reading the database), and `-` in place of a path. `$PRODMASK_DSN` isn't read, and a line on standard error says so when it's set.
 
 ## The gate
 
-`--fail-on` works as it does on a database: a finding fails the gate, and so does a file with nothing to judge (no tables of the database, or only views), a statement that wasn't read, or a dump that [looks cut short](#a-dump-that-looks-cut-short).
+`--fail-on` works as it does on a database: a finding fails the gate, and so does a file with nothing to judge (no tables of the database, or only views), a statement that wasn't read, a dump that [looks cut short](#a-dump-that-looks-cut-short), or more than one Magento shop, since only one gets the checks that go by Magento's own names, such as for customer attributes and secret settings. A dump of the other shop's tables alone is checked in full.
 
 It fails on any column named or shaped like personal data or a secret whose finding is at or above `--fail-on`, so it suits a dump meant to leave personal data out altogether, such as an export of a shop's product tables alone. A masker's fakes keep their shape, and an emptied column keeps its name, so gate a masked dump on [the leak check](leak-check.md#a-dump-file) instead.
 
@@ -121,6 +121,7 @@ It fails on any column named or shaped like personal data or a secret whose find
 | a finding at or above `--fail-on` | 3, whatever else is unread |
 | no such finding, and no tables of the database or only views | 1, after the report, with a line on standard error |
 | no such finding, and a statement was left unread | 1, after the report, with a line on standard error |
+| none of these, and the dump holds more than one Magento shop | 1, after the report, with a line on standard error; with `--fail-except "other Magento shops"` 0, still with a line |
 | none of these, and the dump looks cut short | 1, after the report, with a line on standard error; with `--fail-except "the rest of the dump"` 0, still with a line |
 | none of these: everything read, nothing at the threshold | 0 |
 | no `--fail-on` | 0; the report lists everything |
