@@ -404,6 +404,8 @@ func (e *env) wooGateways(p string, moved bool) {
 		e.warn(fmt.Sprintf("could not read WooCommerce payment settings: %s", dbconn.ErrorText(err)))
 		return
 	}
+	// Listed by name: the server gives them in any order.
+	sort.Slice(rows, func(i, j int) bool { return rows[i][0] < rows[j][0] })
 	for _, r := range rows {
 		name, kv := r[0], detect.Flatten(r[1])
 		live, known := liveMode(kv)

@@ -199,6 +199,28 @@ func TestRenewals(t *testing.T) {
 	}
 }
 
+// TestGatewayOrder checks that a shop's live payment gateways are listed by the
+// names of their settings, whatever order the server gives them in. The one in
+// test mode isn't listed.
+func TestGatewayOrder(t *testing.T) {
+	tables := map[string][]string{"wp_wc_orders": {"id"}}
+	wpTables("wp_", tables)
+	const live = `{"enabled":"yes","testmode":"no"}`
+	res := detectOn(t, schemaOf(tables), answer{text: "woocommerce-ppcp-settings", rows: [][]string{
+		{"woocommerce_stripe_settings", live}, {"woocommerce_klarna_settings", `{"enabled":"yes","testmode":"yes"}`},
+		{"woocommerce-ppcp-settings", live}, {"woocommerce_braintree_settings", live}}})
+	var got []string
+	for _, se := range res.SideEffects {
+		if se.Label == "take live payments" {
+			got = append(got, se.Item)
+		}
+	}
+	want := []string{"woocommerce-ppcp-settings", "woocommerce_braintree_settings", "woocommerce_stripe_settings"}
+	if !slices.Equal(got, want) {
+		t.Errorf("live gateways %q, want %q", got, want)
+	}
+}
+
 // TestMagentoScopes checks that a payment method is judged scope by scope, with
 // what each scope inherits, whatever order the settings come in.
 func TestMagentoScopes(t *testing.T) {
