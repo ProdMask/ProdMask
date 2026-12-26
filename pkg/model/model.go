@@ -179,6 +179,11 @@ type Finding struct {
 	// keeps its values apart: the starter config writes its line commented
 	// out, and prodmask Pro chooses the rule. It isn't in the JSON report.
 	ProChooses bool `json:"-"`
+	// Joined marks the finding that decides the mask of a column which a
+	// foreign key joins to one whose line in the starter config is live. Then
+	// its own line is live too: a rule at one end alone leaves no row of one
+	// matching a row of the other. It isn't in the JSON report.
+	Joined bool `json:"-"`
 }
 
 // RowMask suggests a different mask for some rows of a column, such as the

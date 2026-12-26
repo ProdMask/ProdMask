@@ -189,6 +189,7 @@ func Run(ctx context.Context, sess *dbconn.Session, opts Options) (*model.Result
 	res.Warnings = append(res.Warnings, warns...)
 	weakenDeviceReferences(res, schema)
 	matchNumberLinks(res, schema)
+	matchTextLinks(res, schema)
 
 	detect.SortFindings(res.Findings)
 	sortRelationships(res.Relationships)

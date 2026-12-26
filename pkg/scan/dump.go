@@ -553,6 +553,7 @@ func RunDump(ctx context.Context, open func() (io.ReadCloser, error), opts DumpO
 	res.Relationships = dumpRelationships(d.schema, d.pr)
 	weakenDeviceReferences(res, d.schema)
 	matchNumberLinks(res, d.schema)
+	matchTextLinks(res, d.schema)
 	noteUnverifiedDeviceReferences(res, d.schema)
 	detect.SortFindings(res.Findings)
 	sortRelationships(res.Relationships)

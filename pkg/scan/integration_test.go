@@ -927,6 +927,58 @@ func TestNumberColumns(t *testing.T) {
 	checkConfigTables(t, outputs["yml"])
 }
 
+// TestTextLinks: a scan of a server writes one mask at both ends of a foreign
+// key between two text columns: hash for an API key, which null and hash would
+// part, the one fake that fits both ends for email addresses in a column named
+// for logins, and keep for a lookup table's codes. So it does for a key in
+// bytes, where both ends hold the same length of a hash.
+func TestTextLinks(t *testing.T) {
+	admin, adminCfg := testServer(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	const database = "prodmask_fixture_textlinks"
+	q := "`" + database + "`."
+	key := func(n string) string { return "'sk_" + "live_" + "4eC39HqLyjWDarjtT1zdp7" + n + "'" }
+	for _, s := range []string{
+		"DROP DATABASE IF EXISTS `" + database + "`",
+		"CREATE DATABASE `" + database + "` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci",
+		"CREATE TABLE " + q + "clients (token varchar(120) NOT NULL PRIMARY KEY, label varchar(20)) ENGINE=InnoDB",
+		"CREATE TABLE " + q + "calls (id int NOT NULL PRIMARY KEY, token varchar(120), FOREIGN KEY (token) REFERENCES " + q + "clients (token)) ENGINE=InnoDB",
+		"CREATE TABLE " + q + "accounts (login varchar(190) NOT NULL PRIMARY KEY, label varchar(20)) ENGINE=InnoDB",
+		"CREATE TABLE " + q + "visits (id int NOT NULL PRIMARY KEY, user_email varchar(190), FOREIGN KEY (user_email) REFERENCES " + q + "accounts (login)) ENGINE=InnoDB",
+		"CREATE TABLE " + q + "countries (code char(2) NOT NULL PRIMARY KEY, label varchar(20)) ENGINE=InnoDB",
+		"CREATE TABLE " + q + "customers (id int NOT NULL PRIMARY KEY, country_code char(2), FOREIGN KEY (country_code) REFERENCES " + q + "countries (code)) ENGINE=InnoDB",
+		"CREATE TABLE " + q + "apps (api_token varbinary(64) NOT NULL PRIMARY KEY, label varchar(20)) ENGINE=InnoDB",
+		"CREATE TABLE " + q + "runs (id int NOT NULL PRIMARY KEY, api_token varbinary(64), FOREIGN KEY (api_token) REFERENCES " + q + "apps (api_token)) ENGINE=InnoDB",
+		"CREATE TABLE " + q + "jobs (id int NOT NULL PRIMARY KEY, api_token varbinary(32), FOREIGN KEY (api_token) REFERENCES " + q + "apps (api_token)) ENGINE=InnoDB",
+		"INSERT INTO " + q + "clients (token) VALUES (" + key("01") + "), (" + key("02") + "), (" + key("03") + ")",
+		"INSERT INTO " + q + "calls VALUES (1, " + key("01") + "), (2, " + key("02") + "), (3, " + key("03") + ")",
+		"INSERT INTO " + q + "accounts (login) VALUES ('ada@mailbox1.net'), ('ben@mailbox2.net'), ('cleo@mailbox3.net')",
+		"INSERT INTO " + q + "visits VALUES (1, 'ada@mailbox1.net'), (2, 'ben@mailbox2.net'), (3, 'cleo@mailbox3.net')",
+		"INSERT INTO " + q + "countries (code) VALUES ('GR'), ('DE'), ('FR')",
+		"INSERT INTO " + q + "customers VALUES (1, 'GR'), (2, 'DE'), (3, 'FR')",
+		"INSERT INTO " + q + "apps (api_token) VALUES (" + key("01") + "), (" + key("02") + "), (" + key("03") + ")",
+		"INSERT INTO " + q + "runs VALUES (1, " + key("01") + "), (2, " + key("02") + "), (3, " + key("03") + ")",
+		"INSERT INTO " + q + "jobs VALUES (1, " + key("01") + "), (2, " + key("02") + "), (3, " + key("03") + ")",
+	} {
+		if _, err := admin.ExecContext(ctx, s); err != nil {
+			t.Fatalf("build the tables: %v", err)
+		}
+	}
+	yml := render(t, runScan(ctx, t, openScan(ctx, t, adminCfg, database), "auto"))["yml"]
+	for _, c := range []struct{ table, column, mask string }{
+		{"clients", "token", "hash"}, {"calls", "token", "hash"},
+		{"accounts", "login", "fake_email"}, {"visits", "user_email", "fake_email"},
+		{"countries", "code", "keep"}, {"customers", "country_code", "keep"},
+		{"apps", "api_token", "hash"}, {"runs", "api_token", "hash"}, {"jobs", "api_token", `"null"`},
+	} {
+		if section := configTable(yml, c.table); !strings.Contains(section, "\n      "+c.column+": "+c.mask+"  # ") {
+			t.Errorf("the starter config's %s.%s isn't %s: %q", c.table, c.column, c.mask, section)
+		}
+	}
+	checkConfigTables(t, yml)
+}
+
 // configTable returns one table's section of a starter config.
 func configTable(yml, table string) string {
 	start := strings.Index(yml, "\n  "+table+":\n")

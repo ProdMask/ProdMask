@@ -320,6 +320,35 @@ func TestWriteKeyPatterns(t *testing.T) {
 	}
 }
 
+// TestWriteAlike: between two findings that are alike, the category decides the
+// mask, not the order they come in.
+func TestWriteAlike(t *testing.T) {
+	name := model.Finding{Table: "users", Column: "who", Category: model.CatPersonName, Severity: model.SeverityMedium,
+		Confidence: model.ConfidenceMedium, Mask: "fake_name"}
+	login := name
+	login.Category, login.Mask = model.CatUsername, "fake_username"
+	for _, found := range [][]model.Finding{{name, login}, {login, name}} {
+		var b bytes.Buffer
+		if err := Write(&b, &model.Result{Findings: found}); err != nil {
+			t.Fatal(err)
+		}
+		if want := "      who: fake_name  # person name, medium confidence; also username\n"; !strings.Contains(b.String(), want) {
+			t.Errorf("no line %q in\n%s", want, b.String())
+		}
+	}
+	// The surer of two equally severe ones is written, whatever its category.
+	login.Confidence = model.ConfidenceHigh
+	for _, found := range [][]model.Finding{{name, login}, {login, name}} {
+		var b bytes.Buffer
+		if err := Write(&b, &model.Result{Findings: found}); err != nil {
+			t.Fatal(err)
+		}
+		if want := "      who: fake_username  # username, high confidence; also person name\n"; !strings.Contains(b.String(), want) {
+			t.Errorf("no line %q in\n%s", want, b.String())
+		}
+	}
+}
+
 func TestWriteWhereAndMixedColumns(t *testing.T) {
 	res := &model.Result{
 		Version: "test", Database: "shop", GeneratedAt: time.Date(2026, 10, 17, 0, 0, 0, 0, time.UTC),
