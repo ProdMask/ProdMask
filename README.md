@@ -126,6 +126,8 @@ It puts the newest release into `~/.local/bin`, without `sudo`, and only if the 
    grep _linux_amd64.tar.gz checksums.txt | sha256sum -c
    ```
 
+   Releases after v0.19.0 also carry a signed record of the repository, commit and workflow that built each archive. To check it with the [GitHub CLI](https://cli.github.com): `gh attestation verify <archive> --repo ProdMask/ProdMask`.
+
 3. Unpack the archive and place `prodmask` on your `PATH`.
 
 ## Scan a live database
