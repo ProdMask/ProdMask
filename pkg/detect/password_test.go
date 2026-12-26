@@ -201,6 +201,63 @@ func TestPasswordOtherNames(t *testing.T) {
 	})
 }
 
+// One value of one kind of character is a password if someone typed it. It
+// makes a medium finding where the name ends in a password's word.
+func TestLonePassword(t *testing.T) {
+	var cases []pwCase
+	add := func(cat model.Category, sev model.Severity, conf model.Confidence, mask string, names, values string) {
+		for _, n := range strings.Fields(names) {
+			for _, v := range strings.Fields(values) {
+				cases = append(cases, pwCase{n + " = " + v, setting("wp_options", n), []string{v}, cat, sev, conf, mask})
+			}
+		}
+	}
+	add(model.CatSecret, model.SeverityMedium, model.ConfidenceMedium, "null",
+		"acme_password acme_password_live acme_password2 acme_passwd acme_passwort password", "sommerferien 48151623 1234")
+	// A mode, a type's name, a switch or a limit, in any letter case.
+	add(model.CatPasswordHash, model.SeverityLow, model.ConfidenceLow, "",
+		"acme_password", "required Required optional Default string random inherit modal md5 plain hidden none yes 1 12 123")
+	add(model.CatPasswordHash, model.SeverityLow, model.ConfidenceLow, "",
+		"acme_passwort", "Nein pflicht Pflicht obligatorio Requerida Obrigat\u00f3rio wymagane Obligatoire verplicht")
+	// Names that say something about a password, or what a form does with one.
+	add(model.CatPasswordHash, model.SeverityLow, model.ConfidenceLow, "",
+		"PasswordStatus password_hash passwordUser acme_forgot_password acme_confirm_password acme_require_password", "sommerferien")
+	add(model.CatSecret, model.SeverityCritical, model.ConfidenceHigh, "null", "acme_password", "Sommerferien")
+	checkPW(t, append(cases,
+		pwCase{"a users' column", subject("users", "password", "varchar"), []string{"sommerferien"},
+			model.CatPasswordHash, model.SeverityMedium, model.ConfidenceMedium, "staging_password"},
+		pwCase{"a mode's word beside a password", subject("users", "password", "varchar"), []string{"login", "kQ7rT2vX"},
+			model.CatPasswordHash, model.SeverityCritical, model.ConfidenceHigh, "staging_password"},
+		pwCase{"two beside hashes", subject("users", "password", "varchar"), []string{"login", "private", bcryptValue(1), bcryptValue(2), bcryptValue(3)},
+			model.CatPasswordHash, model.SeverityCritical, model.ConfidenceHigh, "staging_password"},
+		pwCase{"one repeated beside hashes", subject("users", "password", "varchar"), append(repeat(10, bcryptValue(1)), repeat(3, "login")...),
+			model.CatPasswordHash, model.SeverityHigh, model.ConfidenceHigh, "staging_password"},
+		pwCase{"two beside passphrases", subject("users", "password", "varchar"), []string{"login", "private", "correct horse battery", "three blind mice"},
+			model.CatPasswordHash, model.SeverityCritical, model.ConfidenceHigh, "staging_password"},
+		pwCase{"two beside one that is a word", subject("users", "password", "varchar"), []string{"public", "Private", "admin"},
+			model.CatPasswordHash, model.SeverityCritical, model.ConfidenceHigh, "staging_password"},
+		pwCase{"one word beside a switch", subject("forms", "password", "varchar"), []string{"sommerferien", "1"},
+			model.CatPasswordHash, model.SeverityLow, model.ConfidenceLow, ""},
+		pwCase{"modes in a column", subject("forms", "password", "varchar"), []string{"Required", "Optional", "Hidden"},
+			model.CatPasswordHash, model.SeverityLow, model.ConfidenceLow, ""},
+		pwCase{"German modes in a column", subject("formulare", "passwort", "varchar"), []string{"Pflicht", "Optional", "Versteckt"},
+			model.CatPasswordHash, model.SeverityLow, model.ConfidenceLow, ""}))
+
+	module := func(value string) []model.Finding {
+		return Analyze(setting("wp_options", "acme_settings"), namedProfile("acme_settings", value))
+	}
+	fs := module(`{"username":"acme","password":"sommerferien"}`)
+	if f := find(fs, model.CatSecret, "password"); f == nil || f.Severity != model.SeverityMedium || f.Confidence != model.ConfidenceMedium {
+		t.Errorf("a password in a setting's array: got %+v", fs)
+	}
+	// A form's label and a type's name are no values.
+	for _, v := range []string{`{"password":"Password"}`, `{"password":"string"}`} {
+		if fs := module(v); len(fs) > 0 {
+			t.Errorf("%s: got %+v", v, fs)
+		}
+	}
+}
+
 // Values that aren't typed passwords leave the finding as it was.
 func TestPasswordNotPlain(t *testing.T) {
 	checkPW(t, []pwCase{

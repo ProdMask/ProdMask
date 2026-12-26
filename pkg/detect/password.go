@@ -27,6 +27,7 @@ const (
 	pwDES                      // 13 crypt characters
 	pwOther                    // other hash shapes
 	pwShortHex                 // 16 to 31 hex digits and nothing else
+	pwMode                     // a word that settings use for a mode, a type or a strength
 	pwKinds
 )
 
@@ -55,6 +56,24 @@ var (
 	algoWords   = words("md5 sha1 sha256 sha512 bcrypt argon2 argon2i argon2id pbkdf2 scrypt crypt des blowfish phpass " +
 		"ssha plain plaintext cleartext hashed encrypted")
 	redactWords = words("redacted filtered hidden removed masked censored")
+	// Words a setting named for a password holds where it says how one is
+	// asked for, shown or typed: a mode, a type's name, a strength. People
+	// choose some of them as passwords too.
+	modeWords = words("string text varchar char int integer bool boolean number object array type required optional default " +
+		"auto automatic manual visible show hide always never both any all strong medium weak simple complex normal " +
+		"custom random generated generate input field description properties basic digest bearer ntlm kerberos " +
+		"empty undefined unset unknown missing inherit todo modal popup prompt inline session browser email username login match " +
+		"checkout global local parent legacy native internal external expired reset private public " +
+		// The same in German, Spanish, Portuguese, Polish, French and Dutch.
+		"nein aktiv inaktiv pflicht pflichtfeld erforderlich versteckt keine " +
+		"obligatorio obligatoria requerido requerida opcional oculto oculta ninguno ninguna activo activa inactivo inactiva " +
+		"obrigatorio obrigat\u00f3rio obrigatoria obrigat\u00f3ria nenhum nenhuma ativo ativa inativo inativa " +
+		"wymagane opcjonalne ukryte brak aktywne nieaktywne obligatoire requis facultatif optionnel aucun aucune actif inactif " +
+		"verplicht vereist optioneel verborgen geen actief inactief")
+	// Words before a password's that say what a form or a page does with one.
+	pwFormWords = words("forgot forgotten lost confirm repeat require protect ask remember save")
+	// Words that say which account a password is for, after its name.
+	pwAccountWords = words("live prod production test sandbox staging dev")
 	// Schemes that mark the rest of a value as plain text, or as text
 	// encrypted with a key the app holds.
 	plainSchemes      = words("plain clear cleartext noop")
@@ -108,6 +127,8 @@ func (p *Profile) pwClassBare(t string) (kind pwKind, format string) {
 		return pwDES, ""
 	case p.notTyped(t):
 		return pwNone, ""
+	case modeWords[strings.ToLower(t)]:
+		return pwMode, ""
 	case reDigitsOnly.MatchString(t):
 		if len(t) < 4 || len(t) > 12 || (len(t) == 10 && t[0] == '1') || reYMD.MatchString(t) {
 			return pwNone, "" // too short or long for a PIN, a Unix time or a YYYYMMDD date
@@ -215,7 +236,7 @@ func (p *Profile) addPassword(t string) {
 		mixed = 1
 	}
 	p.pw[kind][mixed]++
-	if kind == pwToken && mixed == 0 {
+	if (kind == pwToken || kind == pwMode) && mixed == 0 {
 		h := fnv.New64a()
 		h.Write([]byte(t))
 		k := h.Sum64()
@@ -289,6 +310,17 @@ func passwordOwner(tokens []string, st state) pwOwner {
 	return pwOwn
 }
 
+// endsInPassword reports whether a name's last word says password, past a
+// number or a word that says which account: acme_password, password_live,
+// password2. forgot_password names what a form does.
+func endsInPassword(tokens []string) bool {
+	i := len(tokens) - 1
+	for i > 0 && (isDigits(tokens[i]) || pwAccountWords[tokens[i]]) {
+		i--
+	}
+	return i >= 0 && passwordWords(tokens[i:i+1]) && !anyIn(tokens[:i], pwFormWords)
+}
+
 // judgePassword judges a name that says a password is stored here, with no
 // preset hint, from sampled values. Values typed as is make it critical:
 // a password hash a copy must replace, in a user's own password column, or
@@ -297,6 +329,7 @@ func passwordOwner(tokens []string, st state) pwOwner {
 // for a secret's name should decide instead.
 func judgePassword(f *model.Finding, nm *NameMatch, tokens []string, p *Profile, st state) bool {
 	owner := passwordOwner(tokens, st)
+	users := owner == pwOwn && !st.path && !st.setting // a column of users' own passwords
 	one := p.NonEmpty == 1
 	// count gives the values of a kind that could be typed: a single value
 	// must mix two kinds of character, so a mode or a number is no password.
@@ -341,6 +374,9 @@ func judgePassword(f *model.Finding, nm *NameMatch, tokens []string, p *Profile,
 		}
 	}
 
+	if all(pwMode)+all(pwNone) < p.NonEmpty {
+		plain += all(pwMode) // beside a password or a hash, login is one too
+	}
 	// Beside hashes, a one-kind token repeated across rows is a mark that
 	// stands in for a password (LOCKED, ldap). A path or a column without
 	// hashes, such as a login log, can hold one person's password many times.
@@ -361,7 +397,7 @@ func judgePassword(f *model.Finding, nm *NameMatch, tokens []string, p *Profile,
 		}
 		f.Reasons = append(f.Reasons, fmt.Sprintf("%d of %d sampled values aren't password hashes: plain text or reversible encryption",
 			plain, p.NonEmpty))
-		if owner == pwOwn && !st.path && !st.setting && nm.Category == model.CatPasswordHash {
+		if users && nm.Category == model.CatPasswordHash {
 			f.Note = appendNote(f.Note, "a copy hands out working passwords; this column stores plain text, "+
 				"so a staging password goes in as plain text too")
 			return true
@@ -397,6 +433,16 @@ func judgePassword(f *model.Finding, nm *NameMatch, tokens []string, p *Profile,
 			f.Note = appendNote(f.Note, "sampled values look like field names, placeholders or flags")
 		}
 		return true
+	case one && endsInPassword(tokens) && p.pw[pwToken][0]+all(pwDigits) == 1:
+		// One value of one kind of character that isn't a mode's word or a
+		// limit: a password if someone typed it, as sommerferien or 48151623.
+		// Only where the name ends in a password's word, since PasswordStatus
+		// and password_hash name something about one.
+		if !users {
+			f.Category, f.Mask = model.CatSecret, model.CatSecret.Info().Mask
+		}
+		f.Severity, f.Confidence = model.SeverityMedium, model.ConfidenceMedium
+		f.Note = appendNote(f.Note, "one sampled value, a single word or number: a password if someone typed it")
 	default:
 		f.Confidence = model.ConfidenceLow
 		f.Note = appendNote(f.Note, "sampled values don't match the password hash format")
