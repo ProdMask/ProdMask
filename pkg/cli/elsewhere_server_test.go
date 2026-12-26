@@ -189,6 +189,42 @@ func TestScanWithoutIndexes(t *testing.T) {
 	}
 }
 
+// TestScanLinksWithinASite scans a network whose second site has a plugin's
+// table, and two Magento shops with the same extension. The numbers in it exist
+// at both, so only the names tell whose rows it means.
+func TestScanLinksWithinASite(t *testing.T) {
+	const three = " VALUES (1), (2), (3)"
+	site := func(p string) []string {
+		return []string{"CREATE TABLE " + p + "options (option_id INT NOT NULL AUTO_INCREMENT PRIMARY KEY, option_name VARCHAR(191) NOT NULL UNIQUE, option_value LONGTEXT NOT NULL)",
+			"CREATE TABLE " + p + "posts (ID INT NOT NULL AUTO_INCREMENT PRIMARY KEY, post_type VARCHAR(20))", "INSERT INTO " + p + "posts (ID)" + three,
+			"CREATE TABLE " + p + "postmeta (meta_id INT NOT NULL AUTO_INCREMENT PRIMARY KEY, post_id INT NOT NULL, meta_key VARCHAR(191), meta_value LONGTEXT)",
+			"CREATE TABLE " + p + "seo_links (id INT NOT NULL AUTO_INCREMENT PRIMARY KEY, post_id INT NOT NULL)", "INSERT INTO " + p + "seo_links (post_id)" + three}
+	}
+	shop := func(p string) []string {
+		return append(magentoTables(p), "CREATE TABLE "+p+"customer_entity (entity_id INT NOT NULL PRIMARY KEY)", "INSERT INTO "+p+"customer_entity"+three,
+			"CREATE TABLE "+p+"loyalty (id INT NOT NULL AUTO_INCREMENT PRIMARY KEY, customer_id INT NOT NULL)", "INSERT INTO "+p+"loyalty (customer_id)"+three)
+	}
+	for _, c := range []struct {
+		name       string
+		statements []string
+		want       []string
+	}{
+		{"network", append(site("wp_"), site("wp_2_")...), []string{"wp_2_seo_links.post_id to wp_2_posts", "wp_seo_links.post_id to wp_posts"}},
+		{"shops", append(shop("a_"), shop("b_")...), []string{"a_loyalty.customer_id to a_customer_entity", "b_loyalty.customer_id to b_customer_entity"}},
+		{"old_copy", append(shop(""), shop("old_")...), []string{"loyalty.customer_id to customer_entity", "old_loyalty.customer_id to old_customer_entity"}},
+	} {
+		var links []string
+		for _, l := range linksOf(t, makeDatabase(t, "prodmask_cli_fixture_links_"+c.name, c.statements...)) {
+			if strings.Contains(l, "_links.") || strings.Contains(l, "loyalty.") {
+				links = append(links, strings.TrimSuffix(l, ", confirmed"))
+			}
+		}
+		if !slices.Equal(links, c.want) {
+			t.Errorf("%s: links %q, want %q", c.name, links, c.want)
+		}
+	}
+}
+
 // linksOf scans a database, and returns the links in its report.
 func linksOf(t *testing.T, dsn string) []string {
 	t.Helper()

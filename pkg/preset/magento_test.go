@@ -280,8 +280,9 @@ func TestSecondMagentoShop(t *testing.T) {
 		if len(res.Platforms) != 1 || res.Platforms[0].Prefix != c.shop {
 			t.Errorf("%s beside %s: platforms %v", config, copied, res.Platforms)
 		}
-		if judged := strings.Join(res.Prefixes, " "); judged != c.shop {
-			t.Errorf("%s beside %s: prefixes %q", config, copied, res.Prefixes)
+		// The links of both go by their prefixes, and nothing else does by the other's.
+		if judged := strings.Join(res.Prefixes, " "); judged != c.shop || !slices.Equal(res.OtherPrefixes, []string{c.other}) {
+			t.Errorf("%s beside %s: prefixes %q and others %q", config, copied, res.Prefixes, res.OtherPrefixes)
 		}
 	}
 }

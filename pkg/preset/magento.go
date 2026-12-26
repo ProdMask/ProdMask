@@ -43,6 +43,9 @@ func (e *env) magento() bool {
 	if p != "" {
 		e.res.Prefixes = append(e.res.Prefixes, p)
 	}
+	for _, other := range shops[1:] {
+		e.res.OtherPrefixes = append(e.res.OtherPrefixes, strings.TrimSuffix(other, "core_config_data"))
+	}
 	pl := model.Platform{Name: mg, Label: "Magento 2", Prefix: p}
 	if e.off == nil && e.has(p+"store", "store_id") {
 		if n, err := e.count(model.SeverityNone, "SELECT COUNT(*) FROM "+sample.QuoteIdent(p+"store")+" WHERE store_id > 0"); err == nil {

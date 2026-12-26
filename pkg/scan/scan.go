@@ -183,7 +183,7 @@ func Run(ctx context.Context, sess *dbconn.Session, opts Options) (*model.Result
 	}
 	sort.SliceStable(res.Tables, func(i, j int) bool { return res.Tables[i].Name < res.Tables[j].Name })
 
-	inf := &infer.Inferrer{Schema: schema, IDs: ids, Prefixes: pr.Prefixes, Known: pr.Relationships}
+	inf := &infer.Inferrer{Schema: schema, IDs: ids, Prefixes: pr.Prefixes, OtherPrefixes: pr.OtherPrefixes, Known: pr.Relationships}
 	rels, warns := infer.Verify(ctx, sess.DB, ids, schema, inf.Relationships(), queryTimeout)
 	res.Relationships = rels
 	res.Warnings = append(res.Warnings, warns...)

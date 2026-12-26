@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -165,10 +166,11 @@ func morphPairs(t *model.Table) [][2]string {
 
 // Inferrer proposes relationships for one schema.
 type Inferrer struct {
-	Schema   *model.Schema
-	IDs      *IDValues
-	Prefixes []string             // table prefixes such as "wp_"
-	Known    []model.Relationship // from presets
+	Schema        *model.Schema
+	IDs           *IDValues
+	Prefixes      []string             // table prefixes such as "wp_"
+	OtherPrefixes []string             // those of other shops, which share no table with the rest
+	Known         []model.Relationship // from presets
 }
 
 var userAliases = map[string]bool{
@@ -226,12 +228,12 @@ func (in *Inferrer) Relationships() []model.Relationship {
 		if !t.IsData() {
 			continue
 		}
-		pk := t.SinglePK()
+		pk, prefixes := t.SinglePK(), in.prefixesFor(t)
 		for _, c := range t.Columns {
 			if (pk != nil && c == pk) || !keyLike(c) || covered[t.Name+"."+strings.ToLower(c.Name)] {
 				continue
 			}
-			if parent := in.parentByName(t, c); parent != nil {
+			if parent := in.parentByName(t, c, prefixes); parent != nil {
 				add(model.Relationship{
 					ChildTable: t.Name, ChildColumns: []string{c.Name},
 					ParentTable: parent.Name, ParentColumns: []string{parent.SinglePK().Name},
@@ -241,7 +243,7 @@ func (in *Inferrer) Relationships() []model.Relationship {
 		}
 		for _, pair := range morphPairs(t) {
 			for _, typ := range in.IDs.morphTypes(t.Name, pair[1]) {
-				parent := in.tableForClass(typ)
+				parent := in.tableForClass(typ, prefixes)
 				if parent == nil {
 					continue
 				}
@@ -269,7 +271,7 @@ func hasColumns(t *model.Table, cols []string) bool {
 // parentByName guesses the table a column points at: customer_id points at
 // customer(s) or customer_entity, parent_id at its own table, author_id at
 // users. The parent needs a single-column primary key of a compatible type.
-func (in *Inferrer) parentByName(t *model.Table, c *model.Column) *model.Table {
+func (in *Inferrer) parentByName(t *model.Table, c *model.Column, prefixes []string) *model.Table {
 	tokens := detect.Tokens(c.Name)
 	if n := len(tokens); n >= 2 && (tokens[n-1] == "id" || tokens[n-1] == "uuid") {
 		base := tokens[:n-1]
@@ -280,15 +282,20 @@ func (in *Inferrer) parentByName(t *model.Table, c *model.Column) *model.Table {
 			return nil
 		}
 		var names []string
+		add := func(name string) { names = append(names, name, plural(name), name+"_entity") }
 		for i := 0; i < len(base); i++ { // billing_address → billing_address, address
-			names = append(names, strings.Join(base[i:], "_"))
+			add(strings.Join(base[i:], "_"))
 		}
 		if userAliases[base[len(base)-1]] || (len(base) >= 2 && base[len(base)-1] == "by") {
-			names = append(names, "user")
+			add("user")
 		}
-		for _, name := range names {
-			for _, candidate := range []string{name, plural(name), name + "_entity"} {
-				if p := in.table(candidate); p != nil && p != t {
+		// An order_id in orders comes from elsewhere, and not from another site's orders.
+		names = slices.DeleteFunc(names, func(name string) bool {
+			return slices.ContainsFunc(prefixes, func(prefix string) bool { return prefix+name == t.Name })
+		})
+		for _, prefix := range prefixes {
+			for _, name := range names {
+				if p := in.Schema.Table(prefix + name); p != nil {
 					if pk := p.SinglePK(); pk != nil && compatible(c, pk) {
 						return p
 					}
@@ -308,22 +315,35 @@ func (in *Inferrer) parentByName(t *model.Table, c *model.Column) *model.Table {
 	return nil
 }
 
-// table finds a table by name, trying the known prefixes.
-func (in *Inferrer) table(name string) *model.Table {
-	if t := in.Schema.Table(name); t != nil {
-		return t
-	}
-	for _, p := range in.Prefixes {
-		if t := in.Schema.Table(p + name); t != nil {
-			return t
+// prefixesFor lists the prefixes under which to look for the tables that t's
+// columns name, in order. Each site or shop of a database has tables of its own,
+// so t's prefix comes first, then the shorter ones its name starts with too: a
+// network's wp_2_log finds its site's posts under wp_2_, and the users all sites
+// share under wp_. Then come the names without a prefix, and the other prefixes,
+// but not those that begin with one of t's own: they are its sibling sites'.
+// Another shop's tables link only to one another.
+func (in *Inferrer) prefixesFor(t *model.Table) []string {
+	var own, others []string
+	for _, p := range slices.Concat(in.Prefixes, in.OtherPrefixes) {
+		if strings.HasPrefix(t.Name, p) {
+			own = append(own, p)
 		}
 	}
-	return nil
+	slices.SortStableFunc(own, func(a, b string) int { return len(b) - len(a) })
+	if len(own) > 0 && slices.Contains(in.OtherPrefixes, own[0]) {
+		return own[:1]
+	}
+	for _, p := range in.Prefixes {
+		if !slices.ContainsFunc(own, func(o string) bool { return strings.HasPrefix(p, o) }) {
+			others = append(others, p)
+		}
+	}
+	return append(append(own, ""), others...)
 }
 
 // tableForClass maps a morph type such as App\Models\OrderItem or
 // order_item to the order_items table.
-func (in *Inferrer) tableForClass(typ string) *model.Table {
+func (in *Inferrer) tableForClass(typ string, prefixes []string) *model.Table {
 	name := typ
 	if i := strings.LastIndexAny(name, `\/.`); i >= 0 {
 		name = name[i+1:]
@@ -332,9 +352,12 @@ func (in *Inferrer) tableForClass(typ string) *model.Table {
 	if snake == "" {
 		return nil
 	}
-	for _, candidate := range []string{plural(snake), snake} {
-		if t := in.table(candidate); t != nil && t.SinglePK() != nil {
-			return t
+	names := []string{plural(snake), snake}
+	for _, prefix := range prefixes {
+		for _, name := range names {
+			if t := in.Schema.Table(prefix + name); t != nil && t.SinglePK() != nil {
+				return t
+			}
 		}
 	}
 	return nil

@@ -92,6 +92,7 @@ type Result struct {
 	Actions       map[string]TableAction
 	Relationships []model.Relationship
 	Prefixes      []string
+	OtherPrefixes []string // those of shops the checks leave out, whose tables link to one another all the same
 	SideEffects   []model.SideEffect
 	RowSubjects   []RowSubject
 	Warnings      []string
