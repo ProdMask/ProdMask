@@ -140,6 +140,11 @@ func Hash(ctx context.Context, sess *dbconn.Session, key Key, opts HashOptions) 
 	if opts.Progress != nil {
 		opts.Progress(len(plans), len(plans), "")
 	}
+	// With no column there is no file, and this line would turn seal's error
+	// into one about columns that couldn't be sampled.
+	if why, _ := model.PartOfDatabase(res.Unfinished); why != "" && len(f.Columns) > 0 {
+		f.LeftOut = append(f.LeftOut, model.LeakLeftOut{Location: model.RestOfDatabase, Why: why, NotRead: true})
+	}
 	return r.seal(res)
 }
 

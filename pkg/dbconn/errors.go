@@ -17,6 +17,12 @@ const (
 	errMySQLExecutionOld = 1907 // ER_QUERY_TIMEOUT before MySQL 5.7.8
 )
 
+// Server error numbers for a read that the login has no right to.
+const (
+	errDatabaseDenied = 1044 // ER_DBACCESS_DENIED_ERROR
+	errTableDenied    = 1142 // ER_TABLEACCESS_DENIED_ERROR
+)
+
 // ErrorText describes a failed statement without quoting the server's
 // message, which can repeat bound arguments or bytes from a row. Reports and
 // warnings use it for every statement that reads keys or values. A
@@ -39,6 +45,13 @@ func ErrorText(err error) string {
 		return "lost the connection"
 	}
 	return "query failed"
+}
+
+// IsDenied reports whether the server refused to read a table because the login
+// has no right to it.
+func IsDenied(err error) bool {
+	var my *mysql.MySQLError
+	return errors.As(err, &my) && (my.Number == errDatabaseDenied || my.Number == errTableDenied)
 }
 
 // IsTimeout reports whether a statement was stopped by the client or server

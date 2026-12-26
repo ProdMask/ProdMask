@@ -261,7 +261,7 @@ Pin the action to a release tag. It downloads that release, verifies it against 
     fail-on: high
 ```
 
-The step also fails, with status 1, when the scan couldn't look; its log says why.
+The step also fails, with status 1, when the scan couldn't look; its log says why. For a login that may read only some tables on purpose, set `fail-except` to `the rest of the database`.
 
 In a **private** repository, the Markdown report is written to the job summary automatically and can be uploaded as an artifact:
 
@@ -275,7 +275,7 @@ In a **private** repository, the Markdown report is written to the job summary a
 
 In a **public** repository, job summaries are suppressed by default (and you should omit artifact uploads) because reports name your tables and columns.
 
-**Inputs:** `dsn` (required), `password`, `fail-on`, `preset`, `timeout`, `report`, `summary` (`auto`, `true`, `false`), `version`.
+**Inputs:** `dsn` (required), `password`, `fail-on`, `fail-except`, `preset`, `timeout`, `report`, `summary` (`auto`, `true`, `false`), `version`.
 **Outputs:** `report`, `exit-code`, `summary-written`.
 
 <details>
@@ -318,7 +318,7 @@ CREATE USER 'prodmask_ro'@'%' IDENTIFIED BY '…';
 GRANT SELECT, SHOW VIEW ON shop.* TO 'prodmask_ro'@'%';
 ```
 
-The report warns when the login can modify the database.
+The report warns when the login can modify the database, and when it isn't allowed to read all of it. In that second case `--fail-on` fails too, since the server doesn't say which tables are left out. For a login limited on purpose, add `--fail-except "the rest of the database"`. To find out, a scan asks once for a table that isn't there, `prodmask_no_such_table`. A `DENY` on a single table, which MariaDB 13.1 brings, goes unnoticed.
 
 </details>
 

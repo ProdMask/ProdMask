@@ -4,6 +4,7 @@ package model
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -517,11 +518,28 @@ const (
 
 // Unfinished is one table or platform read that a scan couldn't finish.
 type Unfinished struct {
-	What string `json:"what"` // UnfinishedTable or UnfinishedRead
+	What string `json:"what"` // UnfinishedTable, UnfinishedRead or RestOfDatabase
 	// CouldHide is the highest severity of what the read could have found. A
 	// table can hold anything, so it is critical for one.
 	CouldHide Severity `json:"could_hide"`
 	Why       string   `json:"why"` // from a closed list, such as "timed out"
+}
+
+// NoRight is why the rest of a database was left unread: the login has no right
+// to it.
+const NoRight = "no right"
+
+// PartOfDatabase says why a scan may not have seen all of the database, or
+// nothing when it did, and whether the login was denied it.
+func PartOfDatabase(unfinished []Unfinished) (why string, denied bool) {
+	i := slices.IndexFunc(unfinished, func(u Unfinished) bool { return u.What == RestOfDatabase })
+	switch {
+	case i < 0:
+		return "", false
+	case unfinished[i].Why == NoRight:
+		return "the login isn't allowed to read the whole database", true
+	}
+	return "couldn't ask whether the login is allowed to read the whole database (" + unfinished[i].Why + ")", false
 }
 
 // DumpInfo describes the dump file a scan read. It holds counts, kinds and

@@ -294,9 +294,12 @@ func TestScanStatus(t *testing.T) {
 	read := func(hides model.Severity, why string) model.Unfinished {
 		return model.Unfinished{What: model.UnfinishedRead, CouldHide: hides, Why: why}
 	}
-	const high, medium, critical, none = model.SeverityHigh, model.SeverityMedium, model.SeverityCritical, model.SeverityNone
+	const low, high, medium, critical, none = model.SeverityLow, model.SeverityHigh, model.SeverityMedium, model.SeverityCritical, model.SeverityNone
 	const longer = " If reads time out, try a longer --timeout."
 	unread := &model.DumpInfo{Unread: 1, UnreadList: []model.DumpUnread{{Database: "shop"}}}
+	rest := model.Unfinished{What: "the rest of the database", CouldHide: critical, Why: "no right"}
+	unasked := model.Unfinished{What: "the rest of the database", CouldHide: critical, Why: "timed out"}
+	partly := model.Result{Tables: listed("table"), Unfinished: []model.Unfinished{rest}}
 	for _, c := range []struct {
 		name   string
 		res    model.Result
@@ -333,6 +336,15 @@ func TestScanStatus(t *testing.T) {
 		{"a read below the threshold", model.Result{Tables: listed("table"), Unfinished: []model.Unfinished{read(high, "timed out")}}, critical, ExitOK, ""},
 		{"one table", model.Result{Tables: listed("table"), Unfinished: []model.Unfinished{table("timed out")}}, critical, ExitError,
 			"prodmask: 1 table couldn't be finished (1 timed out), so the --fail-on critical gate fails. The report's warnings name it." + longer + "\n"},
+		{"no gate, a login that isn't allowed to read it all", partly, none, ExitOK, ""},
+		{"a login that isn't allowed to read it all", partly, critical, ExitError,
+			"prodmask: the login isn't allowed to read the whole database, so the check at --fail-on critical can be incomplete and the gate fails: see the report. " +
+				"For a login limited on purpose, add --fail-except \"the rest of the database\".\n"},
+		{"a login the server couldn't be asked about", model.Result{Tables: listed("table"), Unfinished: []model.Unfinished{unasked}}, low, ExitError,
+			"prodmask: couldn't ask whether the login is allowed to read the whole database (timed out), so the check at --fail-on low can be incomplete and the gate fails: see the report. " +
+				"Run it again. If that doesn't help, --fail-except \"the rest of the database\" accepts it.\n"},
+		{"the same beside a read that failed", model.Result{Tables: listed("table"), Unfinished: []model.Unfinished{rest, read(high, "timed out")}}, high, ExitError,
+			"prodmask: 1 platform read couldn't be finished (1 timed out), so the --fail-on high gate fails. The report's warnings name it." + longer + "\n"},
 		{"a dump with no tables", model.Result{Dump: unread}, high, ExitError,
 			"prodmask: the dump holds no tables of this database, so the --fail-on high gate fails.\n"},
 		{"a dump with only views", model.Result{Dump: &model.DumpInfo{}, Tables: listed("view")}, high, ExitError,
@@ -348,6 +360,24 @@ func TestScanStatus(t *testing.T) {
 		var b strings.Builder
 		if code := scanStatus(&b, &c.res, c.failOn, c.failOn.String(), false); code != c.code || b.String() != c.said {
 			t.Errorf("%s: status %d, want %d, and it says\n%swant\n%s", c.name, code, c.code, b.String(), c.said)
+		}
+	}
+
+	// --fail-except accepts the part a login doesn't see, and nothing else.
+	const restOf = "prodmask: the login isn't allowed to read the whole database, so the check at --fail-on high covers only what it may read: see the report.\n"
+	for _, c := range []struct {
+		name       string
+		unfinished []model.Unfinished
+		code       int
+		said       string
+	}{
+		{"the rest of the database", []model.Unfinished{rest}, ExitOK, restOf},
+		{"that, beside a table that wasn't read", []model.Unfinished{rest, table("timed out")}, ExitError, ""},
+	} {
+		var b strings.Builder
+		res := model.Result{Tables: listed("table"), Unfinished: c.unfinished}
+		if code := scanStatus(&b, &res, high, "high", true); code != c.code || c.said != "" && b.String() != c.said {
+			t.Errorf("--fail-except for %s: status %d, want %d, and it says\n%swant\n%s", c.name, code, c.code, b.String(), c.said)
 		}
 	}
 }

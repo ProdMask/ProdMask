@@ -219,8 +219,11 @@ func TestLeakHashDumpCutShort(t *testing.T) {
 			t.Errorf("compare %q: status %d, want %d\n%s%s", c.args, code, c.code, stdout, stderr)
 		}
 	}
-	if _, _, stderr := run(app, "leak-check", "hash", "-h"); !strings.Contains(stderr, `"the rest of the dump"`) {
-		t.Errorf("hash -h doesn't name the line:\n%s", stderr)
+	_, _, help := run(app, "leak-check", "hash", "-h")
+	for _, line := range []string{`"the rest of the dump"`, `"the rest of the database"`} {
+		if !strings.Contains(help, line) {
+			t.Errorf("hash -h doesn't name %s:\n%s", line, help)
+		}
 	}
 }
 

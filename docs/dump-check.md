@@ -105,7 +105,7 @@ It's an inference from what the file holds:
 | `--database NAME` | the database to scan, when the file holds tables of several |
 | `--sample-rows N` | rows judged of each table (default 300) |
 | `--no-samples` | judge names only, and read the file once |
-| `--fail-except "the rest of the dump"` | let a dump that [looks cut short](#a-dump-that-looks-cut-short) pass `--fail-on`; the flag takes no other value |
+| `--fail-except "the rest of the dump"` | let a dump that [looks cut short](#a-dump-that-looks-cut-short) pass `--fail-on`; with `--dump`, the flag takes no other value |
 | `--preset`, `--format`, `--out`, `--force`, `--fail-on`, `--verbose`, `--no-color` | as for a database |
 
 These don't go with `--dump`, and give exit status 2: `--dsn` and `--project`, `--timeout` and `--meta-sample-rows` (which don't apply), `--config-out` (the starter config is for a copy made by reading the database), and `-` in place of a path. `$PRODMASK_DSN` isn't read, and a line on standard error says so when it's set.

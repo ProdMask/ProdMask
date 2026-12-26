@@ -171,13 +171,13 @@ echo "Report written." >&2
 exit "$FAKE_EXIT"
 EOF
 chmod +x "$tmp/fake-prodmask"
-run_scan() { # run_scan <exit> <summary> [timeout]; prints the step's log
+run_scan() { # run_scan <exit> <summary> [timeout] [fail-except]; prints the step's log
 	rm -f "$tmp/gh-out" "$tmp/gh-summary"
 	(
 		cd "$tmp" || exit 1
 		FAKE_ARGS="$tmp/args" FAKE_ENV="$tmp/env" FAKE_EXIT=$1 PM_BIN="$tmp/fake-prodmask" \
 			PRODMASK_DSN='mysql://ci@db.internal:3306/shop' PRODMASK_PASSWORD='canary-pw-7Qx' \
-			PM_SUMMARY=$2 PM_TIMEOUT=${3:-} PM_PRIVATE=false PM_REPORT="$tmp/reports/report.md" \
+			PM_SUMMARY=$2 PM_TIMEOUT=${3:-} PM_FAIL_EXCEPT=${4:-} PM_PRIVATE=false PM_REPORT="$tmp/reports/report.md" \
 			GITHUB_OUTPUT="$tmp/gh-out" GITHUB_STEP_SUMMARY="$tmp/gh-summary" \
 			bash "$here/action.sh" scan 2>&1
 	)
@@ -202,6 +202,12 @@ for limit in 30s 2m 1h30m; do
 	run_scan 0 auto "$limit" >/dev/null
 	check "timeout: $limit reaches the command line" "$limit" "$(timeout_arg)"
 done
+except_arg() { grep -A1 -x -e --fail-except "$tmp/args" | grep -v -x -e --fail-except -e --; }
+check "no fail-except input passes no --fail-except" "" "$(except_arg)"
+run_scan 0 auto "" "the rest of the database" >/dev/null
+check "fail-except reaches the command line as one argument" "the rest of the database" "$(except_arg)"
+run_scan 0 auto "" $'  the rest of the database \r\n\r\n' >/dev/null
+check "fail-except loses the spaces and carriage returns around a line" "[the rest of the database]" "[$(except_arg)]"
 rm -f "$tmp/args"
 for limit in 30 "30s --dsn x" 1.5m -5s; do
 	check "timeout: $limit is refused" "prodmask action: timeout is a time such as 30s or 2m" "$(run_scan 0 auto "$limit")"
@@ -220,7 +226,7 @@ for given in $declared; do
 	grep -qF ": \${{ inputs.$given }}" "$root/action.yml" && r=yes || r=no
 	check "input $given reaches a step" yes "$r"
 done
-check "inputs are declared" "dsn password fail-on preset timeout report summary version" "$(printf '%s\n' "$declared" | tr '\n' ' ' | sed 's/ $//')"
+check "inputs are declared" "dsn password fail-on fail-except preset timeout report summary version" "$(printf '%s\n' "$declared" | tr '\n' ' ' | sed 's/ $//')"
 check "no expression in a run line" "" "$(grep -n 'run:.*\${{' "$root/action.yml")"
 check "every run line is one line" "" "$(grep -n 'run: *[|>]' "$root/action.yml")"
 

@@ -28,6 +28,7 @@ type stopping struct {
 	stops   []string
 	partway bool // whether a stopped statement gives its rows first
 	stopped int
+	rest    string // how it answers for a table that isn't there: "" as it should, or "denied", or "there"
 }
 
 func (s *stopping) Connect(context.Context) (driver.Conn, error) { return stoppingConn{s}, nil }
@@ -55,6 +56,10 @@ func (c stoppingConn) QueryContext(_ context.Context, q string, args []driver.Na
 	}
 	var rows [][]driver.Value
 	switch {
+	case strings.Contains(q, "prodmask_no_such_table") && c.s.rest == "denied":
+		return nil, &mysql.MySQLError{Number: 1142, SQLState: [5]byte([]byte("42000")), Message: "SELECT command denied to user"}
+	case strings.Contains(q, "prodmask_no_such_table") && c.s.rest == "":
+		return nil, &mysql.MySQLError{Number: 1146, SQLState: [5]byte([]byte("42S02")), Message: "Table doesn't exist"}
 	case strings.Contains(q, "information_schema.TABLES"):
 		for _, t := range c.s.tables {
 			rows = append(rows, []driver.Value{t.Name, "BASE TABLE", "InnoDB", t.RowsEstimate, t.DataBytes, ""})
@@ -232,6 +237,47 @@ func unfinishedJSON(t *testing.T, res *model.Result) string {
 		t.Fatal(err)
 	}
 	return string(fields["unfinished"])
+}
+
+// TestPartOfTheDatabase checks what a report says of a login that has no right to
+// the rest of the database, and of one the server couldn't be asked about.
+func TestPartOfTheDatabase(t *testing.T) {
+	for _, c := range []struct {
+		name             string
+		server           *stopping
+		why, said, grant string
+	}{
+		{"all of it", &stopping{}, "", "", ""},
+		{"a part", &stopping{rest: "denied"}, "no right",
+			"the login isn't allowed to read the whole database (MySQL error 1142), and the server doesn't name what it leaves out, so this report can lack tables and columns",
+			". To show them all, grant the login SELECT and SHOW VIEW on `shop`.*"},
+		{"no answer", &stopping{stops: []string{"prodmask_no_such_table"}}, "timed out",
+			"couldn't ask whether the login is allowed to read the whole database (timed out), so this report can lack tables and columns", ""},
+		{"a table of that name", &stopping{rest: "there"}, "a table named prodmask_no_such_table is there",
+			"couldn't ask whether the login is allowed to read the whole database (a table named prodmask_no_such_table is there), so this report can lack tables and columns", ""},
+	} {
+		c.server.tables = shopOf(5)
+		res, err := runStopping(c.server)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		want, warned := "", 0
+		if c.why != "" {
+			want, warned = `[{"what":"the rest of the database","could_hide":"critical","why":"`+c.why+`"}]`, 1
+		}
+		if got := unfinishedJSON(t, res); got != want {
+			t.Errorf("%s: unfinished %s, want %s", c.name, got, want)
+		}
+		var said []string
+		for _, w := range res.Warnings {
+			if strings.Contains(w, "the whole database") {
+				said = append(said, w)
+			}
+		}
+		if len(said) != warned || warned > 0 && said[0] != c.said+c.grant {
+			t.Errorf("%s: warnings %q, want %q", c.name, said, c.said+c.grant)
+		}
+	}
 }
 
 // TestUnfinishedNoColumns checks a table the server lists without its columns,

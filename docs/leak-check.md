@@ -58,7 +58,7 @@ Run both steps from one machine if it can reach both databases, so the file neve
 | `--key-file` | `$PRODMASK_LEAK_KEY` | the file holding the key |
 | `--allow-email` | | skip staff addresses, as on `hash`. You can add one here without running `hash` again |
 | `--fail-on` | `none` | see [the gate](#the-gate) |
-| `--fail-except` | | a column, key or table that can't fail the gate, or `the rest of the dump`, which accepts a dump that [looks cut short](dump-check.md#a-dump-that-looks-cut-short). Can be given many times |
+| `--fail-except` | | a column, key or table that can't fail the gate, `the rest of the dump`, which accepts a dump that [looks cut short](dump-check.md#a-dump-that-looks-cut-short), or `the rest of the database`, which accepts a hash file made by a login that may read only some tables. Can be given many times |
 | `--format` | `text` | `text` or `json` |
 | `--out` | stdout | write the report to a file |
 | `--max-time` | `1h` | the limit on the whole read, 0 for none |
@@ -129,6 +129,8 @@ The hash file has the same format as one made on a database, and its database is
 - a statement that wasn't read, of a table of that database with nothing sampled, puts the table in the left-out list as not read too, since a column of it may have gone unflagged. `hash` still writes the file, and `--fail-on` fails against it until `--fail-except` names the table;
 - a dump that [looks cut short](dump-check.md#a-dump-that-looks-cut-short) puts one line in the left-out list, `the rest of the dump`, as not read: the tables after its end were never scanned, so no column of theirs is in the file. The table the dump stopped in can be short of rows as well, and its columns still read as sampled whole. `--fail-on` fails against that file until `--fail-except "the rest of the dump"` says the file is what was meant, such as one piece of a split dump. A file that ends inside a statement looks cut short too, so it gets this line as well, if that statement's table can be told. The same words accept a cut in the dump `compare` reads: if that one should be whole, look for the line about it on standard error;
 - a statement that wasn't read and whose table can't be told, an SQL mode the reader can't work out, or a file whose size or modification time changed while it was read, stops the command with status 1 and no file, since no sample can be trusted. An unread statement of another database than the one read costs nothing.
+
+On a server, a login that isn't allowed to read the whole database puts one line in the left-out list, `the rest of the database`, as not read: the server doesn't name the tables and columns it leaves out, so none of them is in the file.
 
 ## The key
 
@@ -225,7 +227,7 @@ Without `--fail-on`, `compare` exits 0 unless it read nothing at all. With it:
 - on a table the scan couldn't read all of on production, since some of its columns may have gone unflagged;
 - a rare key of a key/value table the sample couldn't reach.
 
-It's status 1 as well, until `--fail-except "the rest of the dump"` is given, when the dump that's read [looks cut short](dump-check.md#a-dump-that-looks-cut-short), and while the hash file holds `the rest of the dump`, the line `hash --dump` leaves when production's dump does.
+It's status 1 as well, until `--fail-except "the rest of the dump"` is given, when the dump that's read [looks cut short](dump-check.md#a-dump-that-looks-cut-short), and while the hash file holds `the rest of the dump`, the line `hash --dump` leaves when production's dump does. So it is while the hash file holds `the rest of the database`, the line `hash` leaves when its login isn't allowed to read all of production, until `--fail-except "the rest of the database"` is given.
 
 A match counts whatever its line says, including "all of these could be chance". `--fail-except` is the way out, and it's explicit: `--fail-except wp_options.option_value[store_phone]` for the shop's own phone number in a settings row, or a whole table dropped on purpose. The column is still read and reported.
 

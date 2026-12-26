@@ -19,6 +19,10 @@ inputs:
     description: "Fail the step if anything at this severity or above is found, or if the scan couldn't look: none, low, medium, high or critical."
     required: false
     default: high
+  fail-except:
+    description: "What fail-on may leave out: \"the rest of the database\", for a login that may read only some tables on purpose."
+    required: false
+    default: ""
   preset:
     description: "Platform presets: auto, none, wordpress, woocommerce, magento2 or laravel."
     required: false
@@ -77,6 +81,7 @@ runs:
         PRODMASK_PASSWORD: ${{ inputs.password }}
         PM_BIN: ${{ steps.install.outputs.bin }}
         PM_FAIL_ON: ${{ inputs.fail-on }}
+        PM_FAIL_EXCEPT: ${{ inputs.fail-except }}
         PM_PRESET: ${{ inputs.preset }}
         PM_TIMEOUT: ${{ inputs.timeout }}
         PM_REPORT: ${{ inputs.report }}

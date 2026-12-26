@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -194,6 +195,10 @@ Scans production as prodmask scan does, then samples the columns it flags: up to
 30,000 rows of keys and the flagged keys' values. All of it is read-only and
 one statement at a time, and nothing it reads is kept but keyed hashes.
 
+A login that isn't allowed to read the whole database can leave columns out
+without a word from the server. The file then lists "the rest of the database"
+as not read, and compare's --fail-on fails until --fail-except names it.
+
 With --dump FILE, production is a dump file, read three times with no server:
 twice to scan it and once to sample it, up to 3,000 rows of each flagged table
 and 3,000 values of each flagged key, spread over the file. FILE is a path, so
@@ -337,7 +342,7 @@ func runLeakCompare(ctx context.Context, env *Env, args []string) int {
 	var allow, except listFlag
 	fs.Var(&allow, "allow-email", "skip staff addresses: a domain with its subdomains, or an address.\nAn address is never written to the report. Can be given many times")
 	failOn := fs.String("fail-on", "none", "exit with status 3 if a sampled value at or above this severity turns up, and\nwith status 1 if a column at or above it couldn't be checked in full, or a dump\nlooks cut short: none, low, medium, high or critical. high means any kind this\ncheck counts, critical means secrets only")
-	fs.Var(&except, "fail-except", "a column, key or table, as the report prints it, that can't fail --fail-on.\nIt's still read and reported. \"the rest of the dump\" accepts a dump that looks\ncut short. Can be given many times")
+	fs.Var(&except, "fail-except", "a column, key or table, as the report prints it, that can't fail --fail-on.\nIt's still read and reported. \"the rest of the dump\" accepts a dump that looks\ncut short. \"the rest of the database\" accepts a hash file made by a login that\nmay read only some tables. Can be given many times")
 	format := fs.String("format", "text", "report format: text or json")
 	reportOut := fs.String("out", "", "write the report to this file instead of standard output")
 	force := fs.Bool("force", false, "overwrite the file given to --out")
@@ -586,7 +591,7 @@ func leakStatus(stderr io.Writer, res *model.LeakResult, threshold model.Severit
 			return ExitFindings
 		}
 		if unchecked > 0 {
-			fmt.Fprintf(stderr, "prodmask: %d columns at or above --fail-on %s couldn't be checked in full, so the gate fails: see the report.%s\n", unchecked, failOn, cutWayOut(res, threshold, cutOK))
+			fmt.Fprintf(stderr, "prodmask: %d columns at or above --fail-on %s couldn't be checked in full, so the gate fails: see the report.%s\n", unchecked, failOn, cmp.Or(cutWayOut(res, threshold, cutOK), restWayOut(res, unchecked)))
 			return ExitError
 		}
 	}
@@ -615,6 +620,16 @@ func cutWayOut(res *model.LeakResult, threshold model.Severity, cutOK bool) stri
 		words = fmt.Sprintf("--fail-except %q and ", model.RestOfDump)
 	}
 	return " The dump looks cut short. For a file cut on purpose, add " + words + "one --fail-except for each name the report lists as not read."
+}
+
+// restWayOut says how to accept a hash file made by a login limited on purpose,
+// when nothing else fails the gate.
+func restWayOut(res *model.LeakResult, unchecked int) string {
+	rest := func(l model.LeakLeftOut) bool { return l.Location == model.RestOfDatabase && !l.Excepted }
+	if unchecked > 1 || !slices.ContainsFunc(res.LeftOut, rest) {
+		return ""
+	}
+	return fmt.Sprintf(" For a hash file made by a login limited on purpose, add --fail-except %q.", model.RestOfDatabase)
 }
 
 // runLeakHashDump is hash with a dump file of production in place of its

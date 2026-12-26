@@ -235,7 +235,7 @@ write_summary() {
 
 do_scan() {
 	local fail_on="${PM_FAIL_ON:-high}" preset="${PM_PRESET:-auto}" limit="${PM_TIMEOUT:-}" summary="${PM_SUMMARY:-auto}"
-	local report code written=false
+	local report code written=false line except=()
 	[[ $fail_on =~ ^[a-z]+$ ]] || die "fail-on is none, low, medium, high or critical"
 	[[ $preset =~ ^[a-z0-9]+$ ]] || die "preset is a name such as auto or wordpress"
 	[[ -z $limit || $limit =~ ^([0-9]+[hms])+$ ]] || die "timeout is a time such as 30s or 2m"
@@ -245,6 +245,9 @@ do_scan() {
 	esac
 	[ -n "${PRODMASK_DSN:-}" ] || die "the dsn input is empty"
 	[ -n "${PM_BIN:-}" ] || die "prodmask isn't installed"
+	while read -r line; do
+		[ -z "$line" ] || except+=(--fail-except "$line")
+	done < <(printf '%s\n' "${PM_FAIL_EXCEPT:-}" | tr -d '\r')
 	report="${PM_REPORT:-}"
 	[ -n "$report" ] || report="$(runner_temp)/prodmask-report.md"
 	mkdir -p "$(dirname "$report")"
@@ -252,7 +255,8 @@ do_scan() {
 	# The DSN and password reach prodmask as PRODMASK_DSN and
 	# PRODMASK_PASSWORD. The report goes to its file, never to the log.
 	code=0
-	"$PM_BIN" scan --format markdown --out "$report" --force --fail-on "$fail_on" --preset "$preset" ${limit:+--timeout "$limit"} >/dev/null || code=$?
+	"$PM_BIN" scan --format markdown --out "$report" --force --fail-on "$fail_on" ${except[@]+"${except[@]}"} \
+		--preset "$preset" ${limit:+--timeout "$limit"} >/dev/null || code=$?
 	output exit-code "$code"
 	output report "$(native_path "$report")"
 	if [ -f "$report" ] && want_summary "$summary" "${PM_PRIVATE:-false}"; then

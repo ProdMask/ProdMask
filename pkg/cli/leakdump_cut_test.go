@@ -116,6 +116,7 @@ func TestLeakCompareDumpCutShort(t *testing.T) {
 		`couldn't be checked in full or a dump that looks cut short, 2 bad usage`,
 		`couldn't be checked in full, or a dump looks cut short: none, low, medium, high or critical.`,
 		`"the rest of the dump" accepts a dump that looks cut short.`,
+		`"the rest of the database" accepts a hash file made by a login that may read only some tables.`,
 	} {
 		if !strings.Contains(help, w) {
 			t.Errorf("compare -h doesn't say %q", w)

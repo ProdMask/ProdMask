@@ -5,9 +5,12 @@ package introspect
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/go-sql-driver/mysql"
 
 	"github.com/ProdMask/ProdMask/pkg/dbconn"
 	"github.com/ProdMask/ProdMask/pkg/model"
@@ -39,6 +42,35 @@ func LoadWith(ctx context.Context, q Querier, database string, r Retry) (*model.
 		return s, err
 	})
 }
+
+// WholeDatabase returns nil when the login may read every table of the
+// database, an error that dbconn.IsDenied knows when it may not, and another
+// error when the question went unanswered. information_schema leaves out the
+// tables and columns a login has no right on, so what Load reads can lack some
+// without an error. But when a login asks for a table that isn't there, the
+// server says so only if it may read them all, and denies it otherwise,
+// wherever its rights come from: a grant, a pattern, a role or a revoke.
+// ErrAskedTable means that the table asked for is there, which says nothing.
+func WholeDatabase(ctx context.Context, q Querier, database string) error {
+	rows, err := q.QueryContext(ctx, "SELECT 1 FROM `"+strings.ReplaceAll(database, "`", "``")+"`.`prodmask_no_such_table` LIMIT 1")
+	var my *mysql.MySQLError
+	switch {
+	case err == nil:
+		rows.Close()
+		return ErrAskedTable
+	case errors.As(err, &my) && (my.Number == 1146 || string(my.SQLState[:]) == noSuchTable):
+		return nil
+	}
+	return err
+}
+
+// ErrAskedTable is WholeDatabase's error for a database that has the table it asks
+// for.
+var ErrAskedTable = errors.New("a table named prodmask_no_such_table is there")
+
+// noSuchTable is the SQL state of a table that isn't there: error 1146, or 1109
+// on Vitess.
+const noSuchTable = "42S02"
 
 // Retry says how the schema is read again when the server's own time limit
 // stops a read. On a server that has only just started, each read gets

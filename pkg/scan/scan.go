@@ -6,6 +6,7 @@ package scan
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"sort"
@@ -77,6 +78,22 @@ func Run(ctx context.Context, sess *dbconn.Session, opts Options) (*model.Result
 	}
 	if len(schema.Tables) == 0 {
 		res.Warnings = append(res.Warnings, "the database has no tables, or the user cannot see them")
+	} else if err := introspect.WholeDatabase(ctx, sess.DB, sess.Database); err != nil {
+		why, more := dbconn.ErrorText(err), ""
+		switch {
+		case dbconn.IsDenied(err):
+			more = fmt.Sprintf(" (%s), and the server doesn't name what it leaves out", why)
+			why = model.NoRight
+		case errors.Is(err, introspect.ErrAskedTable):
+			why = err.Error()
+		}
+		res.Unfinished = append(res.Unfinished, model.Unfinished{What: model.RestOfDatabase, CouldHide: model.SeverityCritical, Why: why})
+		said, denied := model.PartOfDatabase(res.Unfinished)
+		said += more + ", so this report can lack tables and columns"
+		if denied {
+			said += fmt.Sprintf(". To show them all, grant the login SELECT and SHOW VIEW on `%s`.*", sess.Database)
+		}
+		res.Warnings = append(res.Warnings, said)
 	}
 
 	// Server-side timeouts stop slow statements; this is the backstop.
@@ -88,7 +105,7 @@ func Run(ctx context.Context, sess *dbconn.Session, opts Options) (*model.Result
 	res.Platforms = pr.Platforms
 	res.SideEffects = pr.SideEffects
 	res.Warnings = append(res.Warnings, pr.Warnings...)
-	res.Unfinished = pr.Unfinished
+	res.Unfinished = append(res.Unfinished, pr.Unfinished...)
 
 	sampler := &sample.Sampler{DB: sess.DB, MaxValueLen: opts.MaxValueLen, Timeout: queryTimeout, Hex: hexColumn(pr)}
 	ids := infer.NewIDValues()
