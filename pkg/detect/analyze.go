@@ -279,6 +279,11 @@ func judge(base model.Finding, nm *NameMatch, source string, tokens []string, p 
 	var out []model.Finding
 	named := -1
 
+	if nm != nil && nm.system && p != nil && ratio(p.Hash, p.NonEmpty) >= 0.5 {
+		// No system is signed in to with a hash: under users.auth_pass it's
+		// a user's own.
+		nm.Category = model.CatPasswordHash
+	}
 	if nm != nil {
 		f := base
 		f.Category = nm.Category

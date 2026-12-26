@@ -239,6 +239,37 @@ func TestKeyValue(t *testing.T) {
 	}
 }
 
+// TestSecretSettings: a module's password doesn't show, by its setting's name
+// alone.
+func TestSecretSettings(t *testing.T) {
+	h := newHarness(false, nil, table("wp_options", "option_id int", "option_name varchar", "option_value longtext"),
+		table("core_config_data", "config_id int", "path varchar", "value text"))
+	const (
+		options = "SELECT o.option_name, o.option_value FROM wp_options o"
+		config  = "SELECT c.path, c.value FROM core_config_data c"
+	)
+	for _, c := range []struct{ stmt, name, value, kind string }{
+		{options, "acme_soap_pass", "kQ7rT2vX", "secret"},
+		{options, "acme_passwort", "kQ7rT2vX", "secret"},
+		{options, "acme_color", "kQ7rT2vX", ""},
+		{config, "sms/general/pass", "kQ7rT2vX", "secret"},
+	} {
+		cols := []string{"o.option_name VARCHAR", "o.option_value LONGTEXT"}
+		if c.stmt == config {
+			cols = []string{"c.path VARCHAR", "c.value TEXT"}
+		}
+		out := h.run(c.stmt, cols, []Value{text(c.name), text(c.value)})
+		if got := out.Rows[0][1]; kindOf(got) != c.kind || (c.kind == "" && got != c.value) {
+			t.Errorf("%s: shown as %v, want a value of kind %q", c.name, got, c.kind)
+		}
+	}
+	// In an array, the setting's name says whose a bare pass is.
+	out := h.run(options, []string{"o.option_name VARCHAR", "o.option_value LONGTEXT"},
+		[]Value{text("acme_sms_settings"), text(`{"mode":"live","pass":"kQ7rT2vX"}`)})
+	s, _ := out.Rows[0][1].(string)
+	holds(t, "a setting's array", s, []string{"kQ7rT2vX"}, []string{`"mode":"live"`})
+}
+
 // TestKeyValueManyKinds: a setting whose value holds data of several kinds
 // keeps none of it, though the finding on one of its paths is the strongest.
 func TestKeyValueManyKinds(t *testing.T) {

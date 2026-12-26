@@ -169,6 +169,38 @@ func TestPasswordServices(t *testing.T) {
 	})
 }
 
+// A password's name in another language is judged as password is, and a
+// system's pass as smtp_pass is.
+func TestPasswordOtherNames(t *testing.T) {
+	hashes := []string{bcryptValue(1), bcryptValue(2), bcryptValue(3)}
+	checkPW(t, []pwCase{
+		{"German users' hashes", subject("benutzer", "passwort", "varchar"), hashes,
+			model.CatPasswordHash, model.SeverityHigh, model.ConfidenceHigh, "staging_password"},
+		{"Portuguese users' MD5", subject("usuarios", "senha", "varchar"), repeat(3, hexValue("5f4dcc3b", 32)),
+			model.CatPasswordHash, model.SeverityHigh, model.ConfidenceHigh, "staging_password"},
+		{"French users' plain text", subject("utilisateurs", "mot_de_passe", "varchar"), typed,
+			model.CatPasswordHash, model.SeverityCritical, model.ConfidenceHigh, "staging_password"},
+		{"a label's language", subject("accounts", "password_de", "varchar"), typed,
+			model.CatSecret, model.SeverityCritical, model.ConfidenceHigh, "null"},
+		{"a module's", setting("wp_options", "acme_passwort"), []string{"Xy9pQr2mWz"},
+			model.CatSecret, model.SeverityCritical, model.ConfidenceHigh, "null"},
+		{"a mode", setting("wp_options", "acme_passwort"), []string{"plain"},
+			model.CatPasswordHash, model.SeverityLow, model.ConfidenceLow, ""},
+		{"a server's hex password", setting("wp_options", "smtp_passwort"), []string{hexValue("a1b2c3", 24)},
+			model.CatSecret, model.SeverityCritical, model.ConfidenceHigh, "null"},
+		{"a system's", setting("core_config_data", "sms/general/pass"), []string{"Xy9pQr2mWz"},
+			model.CatSecret, model.SeverityCritical, model.ConfidenceHigh, "null"},
+		{"a system's, encrypted", setting("wp_options", "acme_soap_pass"), []string{fill("eyJpdiI6", 200)},
+			model.CatSecret, model.SeverityHigh, model.ConfidenceMedium, "null"},
+		{"partners' own hashes", subject("partners", "partner_pass", "varchar"), hashes,
+			model.CatPasswordHash, model.SeverityHigh, model.ConfidenceHigh, "staging_password"},
+		{"users' own hashes", subject("users", "auth_pass", "varchar"), hashes,
+			model.CatPasswordHash, model.SeverityHigh, model.ConfidenceHigh, "staging_password"},
+		{"users' own, typed", subject("users", "auth_pass", "varchar"), typed,
+			model.CatSecret, model.SeverityCritical, model.ConfidenceHigh, "null"},
+	})
+}
+
 // Values that aren't typed passwords leave the finding as it was.
 func TestPasswordNotPlain(t *testing.T) {
 	checkPW(t, []pwCase{

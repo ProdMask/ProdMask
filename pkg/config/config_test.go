@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ProdMask/ProdMask/pkg/detect"
 	"github.com/ProdMask/ProdMask/pkg/model"
 )
 
@@ -80,6 +81,30 @@ func TestWrite(t *testing.T) {
 	}
 	if strings.Contains(out, "orders.user_id") {
 		t.Error("declared foreign keys belong to the schema, not the config")
+	}
+}
+
+// TestWriteFoundPasswords: what the scan finds under a module's password
+// becomes a live rule.
+func TestWriteFoundPasswords(t *testing.T) {
+	res := &model.Result{Version: "test", Database: "shop", GeneratedAt: time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC)}
+	keys := []string{"acme_soap_pass", "acme_passwort", "sms/general/pass"}
+	for _, key := range keys {
+		p := detect.NewProfileNamed(key)
+		p.Add("Xy9pQr2mWz")
+		res.Findings = append(res.Findings, detect.Analyze(detect.Subject{Table: "core_config_data", Column: "value", MetaKey: key, Name: key,
+			Context: detect.Tokens("core_config_data"), Sampled: true, Setting: true}, p)...)
+	}
+	var b bytes.Buffer
+	if err := Write(&b, res); err != nil {
+		t.Fatal(err)
+	}
+	out := b.String()
+	checkTables(t, out)
+	for _, key := range keys {
+		if want := "\n      " + key + ": \"null\"  # secret, key or token, "; !strings.Contains(out, want) {
+			t.Errorf("config is missing %q:\n%s", want, out)
+		}
 	}
 }
 

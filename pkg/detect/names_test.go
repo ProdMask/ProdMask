@@ -171,6 +171,100 @@ func TestMatchName(t *testing.T) {
 		{"games", "test_pass", "varchar", ""},
 		{"players", "current_pass", "varchar", ""},
 		{"users", "new_pass", "varchar", model.CatPasswordHash},
+		// pass at the end of a name that is a system's, one a module signs in
+		// to, with a number or an account's word after it.
+		{"wp_options", "soap_pass", "", model.CatSecret},
+		{"wp_options", "rest_pass", "", model.CatSecret},
+		{"wp_options", "ldap_pass", "", model.CatSecret},
+		{"wp_options", "partner_pass", "", model.CatSecret},
+		{"wp_options", "gateway_pass", "", model.CatSecret},
+		{"wp_options", "auth_pass", "", model.CatSecret},
+		{"wp_options", "mysql_pass", "", model.CatSecret},
+		{"wp_options", "acme_erp_pass", "", model.CatSecret},
+		{"wp_options", "soap_pass_live", "", model.CatSecret},
+		{"wp_options", "soap_pass2", "", model.CatSecret},
+		{"wp_options", "default_ldap_pass", "", model.CatSecret},
+		{"wp_options", "guest_soap_pass", "", model.CatSecret},
+		{"carriers", "ws_pass", "varchar", model.CatSecret},
+		{"stores", "sms_provider_pass", "varchar", model.CatSecret},
+		{"core_config_data", "erp/general/soap_pass", "", model.CatSecret},
+		// In a table of settings a module's or a provider's name may stand
+		// between. In another table it says what kind of pass it is.
+		{"core_config_data", "sms/general/pass", "", model.CatSecret},
+		{"core_config_data", "sms/acme/pass", "", model.CatSecret},
+		{"core_config_data", "carriers/acme/pass", "", model.CatSecret},
+		{"core_config_data", "payment/acme/pass", "", model.CatSecret},
+		{"stores", "ldap_bind_pass", "varchar", model.CatSecret},
+		{"stores", "smtp_relay_pass", "varchar", model.CatSecret},
+		{"stores", "gateway_merchant_pass", "varchar", model.CatSecret},
+		{"wp_options", "db_master_pass", "", model.CatSecret},
+		{"stores", "db_master_pass", "varchar", ""},
+		// So there an import's, a test's and a ticket's pass count too.
+		{"wp_options", "erp_import_pass", "", model.CatSecret},
+		{"wp_options", "acme_api_test_pass", "", model.CatSecret},
+		{"wp_options", "partner_gold_pass", "", model.CatSecret},
+		// Tickets, steps and results, behind a system's word or without one.
+		{"deliveries", "sms_delivery_pass", "varchar", ""},
+		{"visitors", "partner_vip_pass", "varchar", ""},
+		{"events", "partner_pass", "varchar", ""},
+		{"loyalty", "partner_pass", "varchar", ""},
+		{"orders", "museum_partner_pass", "varchar", ""},
+		{"orders", "payment_pass", "varchar", ""},
+		{"erp", "partner_server_pass", "varchar", model.CatSecret},
+		{"wp_options", "acme_payment_pass", "", model.CatSecret},
+		{"mail_log", "mail_dkim_pass", "varchar", ""},
+		{"mail_log", "mail_spf_pass", "varchar", ""},
+		{"jobs", "db_cleanup_pass", "varchar", ""},
+		{"imports", "erp_sync_pass", "varchar", ""},
+		{"imports", "api_import_pass", "varchar", ""},
+		{"api_monitor", "acme_api_test_pass", "varchar", ""},
+		{"wp_options", "mail_dkim_pass", "", ""},
+		{"wp_options", "partner_vip_pass", "", ""},
+		{"wp_options", "smtp_last_pass", "", ""},
+		{"wp_options", "api_event_pass", "", ""},
+		{"core_config_data", "partner/tickets/vip_pass", "", ""},
+		{"wp_options", "pass", "", ""},
+		{"wp_options", "pass_live", "", ""},
+		{"wp_options", "smspass", "", ""},
+		{"wp_options", "second_pass", "", ""},
+		{"wp_options", "hit_for_pass", "", ""},
+		{"wp_options", "auto_pass", "", ""},
+		{"wp_options", "audit_pass", "", ""},
+		{"wp_options", "default_pass", "", ""},
+		{"wp_options", "waf_bypass", "", ""},
+		{"wp_options", "compass", "", ""},
+		{"wp_options", "soap_pass_through", "", ""},
+		{"wp_options", "soap_pass_rate", "", ""},
+		// The word for a password in German, Spanish, Portuguese, Polish,
+		// French and Dutch, and settings that only speak of one.
+		{"benutzer", "passwort", "varchar", model.CatPasswordHash},
+		{"users", "kennwort", "varchar", model.CatPasswordHash},
+		{"usuarios", "contrasena", "varchar", model.CatPasswordHash},
+		{"usuarios", "contrase\u00f1a", "varchar", model.CatPasswordHash},
+		{"usuarios", "senha", "varchar", model.CatPasswordHash},
+		{"uzytkownicy", "haslo", "varchar", model.CatPasswordHash},
+		{"uzytkownicy", "has\u0142o", "varchar", model.CatPasswordHash},
+		{"utilisateurs", "mot_de_passe", "varchar", model.CatPasswordHash},
+		{"utilisateurs", "motdepasse", "varchar", model.CatPasswordHash},
+		{"gebruikers", "wachtwoord", "varchar", model.CatPasswordHash},
+		{"kunden", "passwort_hash", "varchar", model.CatPasswordHash},
+		{"wp_posts", "seite_passwort", "varchar", model.CatPasswordHash},
+		{"wp_options", "senha_smtp", "", model.CatPasswordHash},
+		{"wp_options", "acme_passwort_laenge", "", ""},
+		{"wp_options", "passwort_l\u00e4nge", "", ""},
+		{"wp_options", "passwort_staerke", "", ""},
+		{"wp_options", "passwort_vergessen_seite", "", ""},
+		{"wp_options", "passwort_seite", "", ""},
+		{"wp_options", "kennwort_ablauf", "", ""},
+		{"wp_options", "contrasena_olvidada_url", "", ""},
+		{"wp_options", "recordar_contrasena", "", ""},
+		{"wp_options", "senha_tamanho_minimo", "", ""},
+		{"wp_options", "esqueci_senha", "", ""},
+		{"wp_options", "haslo_dlugosc", "", ""},
+		{"wp_options", "mot_de_passe_oublie", "", ""},
+		{"wp_options", "acme_senha_esquecida", "", ""},
+		{"wp_options", "wachtwoord_vergeten_pagina", "", ""},
+		{"benutzer", "passwort_geaendert", "varchar", ""},
 		// Names that describe passwords rather than hold one.
 		{"settings", "password_type", "varchar", ""},
 		{"settings", "password_mode", "varchar", ""},
@@ -396,6 +490,65 @@ func TestMatchNameInContext(t *testing.T) {
 		// A service named above a user's settings: people come first by
 		// name, and the values decide.
 		{"pass", "users settings smtp", model.CatPasswordHash},
+		// A bare pass is a system's where what stands above it names one, and
+		// its settings or its connection.
+		{"pass", "acme sms settings", model.CatSecret},
+		{"pass", "gateway settings", model.CatSecret},
+		{"pass", "wp options acme sms", model.CatSecret},
+		{"pass", "wp options acme sms settings", model.CatSecret},
+		{"pass", "wp options acme payment", model.CatSecret},
+		{"pass", "core config data acme erp settings", model.CatSecret},
+		{"pass", "acme carriers settings", model.CatSecret},
+		{"pass", "sms gateway", model.CatSecret},
+		{"pass", "sms gateways", model.CatSecret},
+		{"pass", "erp connections", model.CatSecret},
+		{"pass", "mail relays", model.CatSecret},
+		{"pass", "courier services", model.CatSecret},
+		{"pass_live", "sms gateways", model.CatSecret},
+		{"pass2", "erp connections", model.CatSecret},
+		{"soap_pass", "acme erp settings", model.CatSecret},
+		// As before: a service's word above is enough for the services the
+		// rules knew, and a client's or an account's is a person's.
+		{"pass", "ftp servers", model.CatSecret},
+		{"pass", "ftp", model.CatSecret},
+		{"pass", "db checks", model.CatSecret},
+		{"pass", "api clients", model.CatPasswordHash},
+		{"pass", "mail accounts", model.CatPasswordHash},
+		// A campaign's settings may hold its gateway's password, or which pass
+		// it is.
+		{"pass", "sms campaigns settings", model.CatSecret},
+		// Tickets, results and steps.
+		{"pass", "partner events options", ""},
+		{"pass", "gateway events", ""},
+		{"pass_live", "gateway events", ""},
+		{"pass", "sms campaigns", ""},
+		{"pass", "api test results", ""},
+		{"pass", "wp options acme api tests", ""},
+		{"pass", "wp options acme rest api check", ""},
+		{"pass", "wp options acme auth log", ""},
+		{"pass", "wp options acme gateway health", ""},
+		{"pass", "wp options acme sms report", ""},
+		{"pass", "wp options acme partner tickets", ""},
+		{"pass", "wp options acme api status", ""},
+		{"pass", "wp options acme sms history", ""},
+		{"pass", "wp options acme auth audit", ""},
+		{"db_monitor_pass", "wp options", model.CatSecret},
+		{"pass", "wp options acme museum", ""},
+		{"pass", "wp options acme settings", ""},
+		{"pass", "shop", ""},
+		{"event_pass", "partner events", ""},
+		{"vip_pass", "partner events", ""},
+		{"vip_pass", "partner accounts", ""},
+		{"event_pass", "api clients", ""},
+		{"visitor_pass", "parking api", ""},
+		{"day_pass", "wp options acme museum", ""},
+		{"last_pass", "wp options acme mail log", ""},
+		{"last_pass", "sms gateways", ""},
+		{"test_pass", "sms gateways", ""},
+		{"last_pass", "rest monitor", ""},
+		{"dkim_pass", "email auth results", ""},
+		{"spf_pass", "email auth results", ""},
+		{"dmarc_pass", "mail checks", ""},
 	}
 	for _, c := range cases {
 		var got model.Category
@@ -410,7 +563,7 @@ func TestMatchNameInContext(t *testing.T) {
 	if m := MatchName(NameWords("mt_title"), Tokens("message_topics"), tStr); m == nil || !m.Messages {
 		t.Errorf("mt_title: got %+v, want a message match", m)
 	}
-	for _, name := range []string{"user_pass", "smtp_pass", "wallet_passphrase", "adminpass"} {
+	for _, name := range []string{"user_pass", "smtp_pass", "wallet_passphrase", "adminpass", "soap_pass", "acme_passwort", "mot_de_passe"} {
 		if m := MatchName(NameWords(name), nil, tStr); m == nil || !m.Password {
 			t.Errorf("%s: got %+v, want a password match", name, m)
 		}
@@ -528,6 +681,23 @@ func TestNewWordsStayApart(t *testing.T) {
 	for _, w := range strings.Fields("mob ph gsm viber landline nic nid dni curp cnic") {
 		if KnownWord(w) {
 			t.Errorf("the key guard knows %q", w)
+		}
+	}
+}
+
+// TestNewRulesKeepOut: the words of the rules for a system's pass and for a
+// password in other languages don't join those that split run-together names,
+// guard keys and read labels. pass was one of the rule words before.
+func TestNewRulesKeepOut(t *testing.T) {
+	for _, w := range strings.Fields("live prod production test sandbox passwort kennwort contrasena contrase\u00f1a senha haslo has\u0142o " +
+		"mot de passe motdepasse wachtwoord") {
+		if ruleWords[w] || fieldWords[w] || labelWords[w] {
+			t.Errorf("%q joined the words of the rules, the fields or the labels", w)
+		}
+	}
+	for _, n := range strings.Fields("demot detest livetest prodsandbox motdepasse passelive smspass soappass livepass testpass sandboxmode") {
+		if got := NameWords(n); len(got) != 1 {
+			t.Errorf("%s: split into %q", n, got)
 		}
 	}
 }

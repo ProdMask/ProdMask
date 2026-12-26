@@ -252,9 +252,10 @@ func (p *Profile) pwRepeats() int {
 // made only of password, people and login words is a user's own.
 var (
 	pwServiceWords = words("smtp mail email imap pop ftp sftp ssh db database datasource proxy api ldap")
-	pwOwnWords     = words("password passwords pass hash hashed encrypted account accounts login")
-	pwLoginTable   = words("account accounts login logins")
-	pwTestWords    = words("sandbox test testmode demo")
+	pwOwnWords     = words("password passwords pass passwort kennwort contrasena contrase\u00f1a senha haslo has\u0142o motdepasse " +
+		"wachtwoord hash hashed encrypted account accounts login")
+	pwLoginTable = words("account accounts login logins")
+	pwTestWords  = words("sandbox test testmode demo")
 )
 
 type pwOwner int
@@ -274,8 +275,14 @@ func passwordOwner(tokens []string, st state) pwOwner {
 		(anyIn(st.table, pwServiceWords) && !anyIn(st.table, peopleWords) && !anyIn(st.table, pwLoginTable)) {
 		return pwService
 	}
-	for _, t := range tokens {
-		if !pwOwnWords[t] && !peopleWords[t] && !isDigits(t) {
+	for i := 0; i < len(tokens); i++ {
+		// mot and de belong to a password's name only together with passe:
+		// password_de is a German label's.
+		if t := tokens[i:]; len(t) >= 3 && t[0] == "mot" && t[1] == "de" && t[2] == "passe" {
+			i += 2
+			continue
+		}
+		if t := tokens[i]; !pwOwnWords[t] && !peopleWords[t] && !isDigits(t) {
 			return pwOtherOwner
 		}
 	}

@@ -16,6 +16,8 @@ type NameMatch struct {
 	// Password marks a name that says a password is stored here: values
 	// that aren't hashes are then plain text or reversible encryption.
 	Password bool
+	// system marks the pass of a system one signs in to, as in soap_pass.
+	system bool
 	// Messages marks text written between people, such as private
 	// messages and notifications.
 	Messages bool
@@ -36,6 +38,9 @@ type nameRule struct {
 	after map[string]bool
 	// ctxExclude holds words of the table or parent keys that rule a name out.
 	ctxExclude map[string]bool
+	// system holds the words of systems one signs in to: the name must be
+	// such a system's (ofSystem).
+	system map[string]bool
 	// ctxPrefix lets a context word that starts with a tableCtx word count,
 	// for tables named with run-together words.
 	ctxPrefix bool
@@ -150,8 +155,80 @@ func aboutMessages(tokens, ctx []string) bool {
 func passwordWords(alt []string) bool {
 	for _, w := range alt {
 		switch w {
-		case "pass", "password", "passwords", "passphrase", "pw":
+		case "pass", "password", "passwords", "passphrase", "pw",
+			"passwort", "kennwort", "contrasena", "contrase\u00f1a", "senha", "haslo", "has\u0142o", "passe", "motdepasse", "wachtwoord":
 			return true
+		}
+	}
+	return false
+}
+
+const (
+	// ticketOrResult names what has a pass that is no password: a ticket, or
+	// a check that was passed.
+	ticketOrResult = "event events ticket tickets tests check checks health log logs report reports result results stats"
+	// passNot are the words that make a pass such a one: a season pass, a
+	// first pass, dkim_pass.
+	passNot = "season battle boarding day ski bus guest hall press vip visitor museum first second third last single multi one two auto " +
+		"audit must through rate mark fail hit dkim spf dmarc delivery " + ticketOrResult
+)
+
+var (
+	// settingWords name a table of settings.
+	settingWords = words("settings setting config configs configuration conf options option params")
+	// connectionWords name what a system is signed in to, or as.
+	connectionWords = words("credentials credential connection connections server servers host hosts account accounts client clients " +
+		"provider providers gateway gateways integration integrations service services bind relay relays merchant merchants")
+	// Above a bare pass, what counts passed checks or keeps them too. In a
+	// name they say nothing of the kind: db_monitor_pass is a password.
+	ticketOrResultWords = words(ticketOrResult + " status monitor metrics history usage audit summary")
+	passNotWords        = words(passNot)
+	// Systems' words that a ticket's pass or a payment's result has too.
+	sharedWords = words("partner payment")
+)
+
+// ofSystem reports whether a name that ends in the alternative is a
+// system's. The system's word stands right before it (soap_pass), or
+// earlier with a word for a connection between (sms_provider_pass,
+// ldap_bind_pass). In a table of settings it may stand anywhere before it,
+// since a module's or a provider's name often stands between:
+// sms/acme/pass. In any other table it may not: mail_dmarc_pass is a
+// check's result, and partner or payment alone says too little there: a
+// partner_pass can be a ticket, and payment_pass a result. Where the name
+// is the alternative alone, what stands above it decides (signedInTo).
+func ofSystem(tokens, alt, ctx []string, systems map[string]bool) bool {
+	end := len(tokens)
+	for end > 0 && isDigits(tokens[end-1]) {
+		end--
+	}
+	before := tokens[:end-len(alt)]
+	if len(before) == 0 {
+		return signedInTo(ctx, systems)
+	}
+	last := before[len(before)-1]
+	if systems[last] && !sharedWords[last] {
+		return true
+	}
+	return (connectionWords[last] || anyIn(ctx, settingWords)) && anyIn(before, systems) && !anyIn(before, passNotWords)
+}
+
+// signedInTo reports whether what stands above a bare pass says it belongs
+// to a system one signs in to: a system's word beside another word, for
+// settings or for a connection, as in sms_gateways, ftp_servers, and
+// wp_options with acme_sms. The pass of partner_events is a ticket, and
+// that under acme_api_tests a result.
+func signedInTo(ctx []string, systems map[string]bool) bool {
+	if anyIn(ctx, ticketOrResultWords) {
+		return false
+	}
+	for _, s := range ctx {
+		if !systems[s] {
+			continue
+		}
+		for _, w := range ctx {
+			if w != s && (settingWords[w] || connectionWords[w]) {
+				return true
+			}
 		}
 	}
 	return false
@@ -180,6 +257,10 @@ func buildRules() []nameRule {
 	paymentWords := words("paypal ipn payment payments transaction transactions txn order orders donation donations " +
 		"invoice invoices checkout")
 	serviceWords := words("smtp mail ftp sftp ssh db database proxy imap")
+	// passSystems are the systems a shop's module signs in to, beside those.
+	// carriers and payment are where Magento keeps such modules' settings.
+	passSystems := words("smtp mail ftp sftp ssh db database proxy imap pop soap rest ws ldap gateway partner auth sms erp api mysql " +
+		"carrier carriers courier payment")
 	pwContext := words("login auth password credential credentials account accounts")
 	accountWords := words("account accounts login logins")
 	for w := range peopleWords {
@@ -246,12 +327,26 @@ func buildRules() []nameRule {
 	// Before the last word they say that the first one is what the column holds:
 	// address_as_per_cnic is an address.
 	const linking = " per on in from of for by via with"
+	// Words that make a password's name say something about one.
+	const passwordNot = "reset token changed change " + timeWords + " policy hint lifetime attempts failures failure strength algo " +
+		"algorithm requested nag generate endpoint lost " + passwordAbout
+	// The same, and passwordShown's, in German, Spanish, Portuguese, Polish,
+	// French and Dutch.
+	const foreignPasswordNot = "laenge l\u00e4nge staerke st\u00e4rke gueltigkeit g\u00fcltigkeit ablauf richtlinie regel regeln typ pflicht " +
+		"erlaubt vergessen aendern \u00e4ndern geaendert ge\u00e4ndert falsch fehlversuche hinweis " +
+		"longitud fortaleza caducidad tipo obligatoria olvidada olvidado recordar recuperar cambiar " +
+		"tamanho forca for\u00e7a validade expira obrigatoria obrigat\u00f3ria esqueci esquecida esquecido alterar alterada " +
+		"dlugosc d\u0142ugo\u015b\u0107 sila si\u0142a wymagane przypomnij przypomnienie zmiana " +
+		"longueur validite validit\u00e9 obligatoire oublie oubli\u00e9 perdu " +
+		"lengte sterkte geldigheid verplicht vergeten gewijzigd " +
+		"minimum minimo m\u00ednimo minimale maximum maximo m\u00e1ximo maximale"
+	const foreignPasswordShown = "seite feld farbe anzeigen pagina p\u00e1gina campo strona pole champ veld " +
+		"text texto texte tekst titel titulo titre"
 	rules := []nameRule{
 		func() nameRule {
 			r := rule(model.CatPasswordHash, tStr|tBin,
 				"password|passwords|user pass|pass hash|hashed pass|password hash|encrypted password|pass word",
-				"reset token changed change "+timeWords+" policy hint lifetime attempts failures failure strength algo algorithm requested "+
-					"nag generate endpoint lost "+passwordAbout)
+				passwordNot)
 			r.after = words(passwordShown)
 			return r
 		}(),
@@ -285,6 +380,25 @@ func buildRules() []nameRule {
 			r := rule(model.CatPasswordHash, tStr|tBin,
 				"admin pass|user pass|client pass|member pass|account pass|login pass|root pass|customer pass", "")
 			r.last = true
+			return r
+		}(),
+		func() nameRule {
+			// pass as the last word of a name that is a system's, one a shop's
+			// module signs in to (ofSystem): soap_pass, sms/general/pass, and
+			// a bare pass under acme_sms_settings or in sms_gateways. A word
+			// that says which account's may follow it: pass_live. With a word
+			// of its own, as event_pass in partner_events, the system above
+			// says nothing.
+			r := rule(model.CatSecret, tStr|tBin, "pass|pass live|pass prod|pass production|pass test|pass sandbox", "")
+			r.last, r.system, r.keepOut = true, passSystems, true
+			return r
+		}(),
+		func() nameRule {
+			// A password in German, Spanish, Portuguese, Polish, French and Dutch.
+			r := rule(model.CatPasswordHash, tStr|tBin,
+				"passwort|kennwort|contrasena|contrase\u00f1a|senha|haslo|has\u0142o|mot de passe|motdepasse|wachtwoord",
+				passwordNot+" "+foreignPasswordNot)
+			r.after, r.keepOut = words(passwordShown+" "+foreignPasswordShown), true
 			return r
 		}(),
 		func() nameRule {
@@ -615,11 +729,14 @@ func MatchName(tokens, ctx []string, tc typeClass) *NameMatch {
 		if r.tableCtx != nil && !anyIn(ctx, r.tableCtx) && !(r.ctxPrefix && anyPrefix(ctx, r.tableCtx)) {
 			continue
 		}
+		if r.system != nil && !ofSystem(tokens, alt, ctx, r.system) {
+			continue
+		}
 		if (r.headNoun && !peopleHead(ctx)) || (r.msgs && (!aboutMessages(tokens, ctx) || msgThings[headWord(ctx)])) {
 			continue
 		}
 		return &NameMatch{Category: r.cat, Words: strings.Join(alt, " "), Severity: r.sev, Mask: r.mask, Note: r.note,
-			Password: passwordWords(alt), Messages: r.msgs}
+			Password: passwordWords(alt), system: r.system != nil, Messages: r.msgs}
 	}
 	return nil
 }
