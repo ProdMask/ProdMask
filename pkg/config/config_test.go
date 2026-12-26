@@ -108,6 +108,30 @@ func TestWriteFoundPasswords(t *testing.T) {
 	}
 }
 
+// TestWriteSecretColumn: the rule of a JSON column named for its secrets
+// stands above those of the fields inside it.
+func TestWriteSecretColumn(t *testing.T) {
+	p := detect.NewProfileNamed("credentials")
+	p.Add(`{"password":"Xy9pQr2mWz","pin":"4815"}`)
+	res := &model.Result{Version: "test", Database: "shop", GeneratedAt: time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC),
+		Findings: detect.Analyze(detect.Subject{Table: "acme_accounts", Column: "credentials", Name: "credentials", DataType: "json",
+			Context: detect.Tokens("acme_accounts"), Sampled: true}, p)}
+	var b bytes.Buffer
+	if err := Write(&b, res); err != nil {
+		t.Fatal(err)
+	}
+	out := b.String()
+	checkTables(t, out)
+	want := `
+      credentials:
+        mask: "null"  # secret, key or token, medium confidence
+        paths:
+          password: "null"  # secret, key or token, high confidence`
+	if !strings.Contains(out, want) {
+		t.Errorf("config is missing %s\nin:\n%s", want, out)
+	}
+}
+
 // fake_number is a strategy of its own, which the starter config writes for
 // a number column whose category's fake isn't a number.
 func TestWriteFakeNumber(t *testing.T) {

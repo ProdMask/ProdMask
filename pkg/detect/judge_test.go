@@ -60,6 +60,45 @@ func TestAnalyzeStatelessGitHub(t *testing.T) {
 	}
 }
 
+// A JSON column or setting named for its secrets keeps its own finding beside
+// those of the fields inside it: nothing else covers a pin or a key there.
+func TestSecretColumnBesidePaths(t *testing.T) {
+	for _, c := range []struct {
+		name, value string
+		sub         Subject
+		own         bool
+		paths       []string
+	}{
+		{"a password and a pin", `{"password":"kQ7rT2vX","pin":"4815"}`, subject("acme_accounts", "credentials", "json"), true,
+			[]string{"password"}},
+		{"a login and a password", `{"login":"ada@mail.fixture.gr","password":"kQ7rT2vX"}`, subject("acme_accounts", "credentials", "json"), true,
+			[]string{"password", "login"}},
+		{"a login and a key", `{"login":"ada@mail.fixture.gr","key":"kQ7rT2vXhY3nW8sD"}`, subject("acme_accounts", "credentials", "json"), true,
+			[]string{"login"}},
+		{"sessions", `{"ip":"203.0.113.7","id":"kQ7rT2vXhY3nW8sD"}`, subject("visitors", "session_tokens", "json"), true, []string{"ip"}},
+		{"a setting", `{"login":"ada@mail.fixture.gr","pin":"4815"}`, setting("wp_options", "acme_credentials"), true, []string{"login"}},
+		// The fields say more than any other column's name, a user's
+		// passwords among them, and acme_settings isn't a secret's name.
+		{"a customer's name", `{"email":"ada@mail.fixture.gr"}`, subject("orders", "customer_name", "json"), false, []string{"email"}},
+		{"a user's passwords", `{"email":"ada@mail.fixture.gr","wifi":"kQ7rT2vX"}`, subject("users", "passwords", "json"), false, []string{"email"}},
+		{"settings", `{"user":"acme","password":"kQ7rT2vX","pin":"4815"}`, setting("wp_options", "acme_settings"), false, []string{"password"}},
+	} {
+		fs := Analyze(c.sub, namedProfile(c.sub.Name, repeat(3, c.value)...))
+		own := find(fs, model.CatSecret, "")
+		if c.own && (own == nil || own.Severity != model.SeverityHigh || own.Confidence != model.ConfidenceMedium || own.Mask != "null") {
+			t.Errorf("%s: want a finding of the whole value, high and medium confidence, got %+v", c.name, fs)
+		}
+		if !c.own && slices.ContainsFunc(fs, func(f model.Finding) bool { return f.Path == "" }) {
+			t.Errorf("%s: want no finding of the whole value, got %+v", c.name, fs)
+		}
+		for _, p := range c.paths {
+			if !slices.ContainsFunc(fs, func(f model.Finding) bool { return f.Path == p && f.Confidence == model.ConfidenceHigh }) {
+				t.Errorf("%s: want a finding of %s, got %+v", c.name, p, fs)
+			}
+		}
+	}
+}
+
 // A cache gets one finding that suggests deleting it, whatever it holds.
 func TestAnalyzeDeleteHint(t *testing.T) {
 	profile := `a:3:{` + phpStr("user_email") + phpStr("jane@mail.fixture.gr") +

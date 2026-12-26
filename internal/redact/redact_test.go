@@ -240,7 +240,7 @@ func TestKeyValue(t *testing.T) {
 }
 
 // TestSecretSettings: a module's password doesn't show, by its setting's name
-// alone.
+// alone, nor does any part of a setting named for its secrets.
 func TestSecretSettings(t *testing.T) {
 	h := newHarness(false, nil, table("wp_options", "option_id int", "option_name varchar", "option_value longtext"),
 		table("core_config_data", "config_id int", "path varchar", "value text"))
@@ -252,6 +252,7 @@ func TestSecretSettings(t *testing.T) {
 		{options, "acme_soap_pass", "kQ7rT2vX", "secret"},
 		{options, "acme_passwort", "kQ7rT2vX", "secret"},
 		{options, "acme_color", "kQ7rT2vX", ""},
+		{options, "acme_credentials", `{"login":"ada@mail.fixture.gr","pin":"4815","mode":"live"}`, "secret"},
 		{config, "sms/general/pass", "kQ7rT2vX", "secret"},
 	} {
 		cols := []string{"o.option_name VARCHAR", "o.option_value LONGTEXT"}

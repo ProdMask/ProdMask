@@ -93,11 +93,14 @@ func Analyze(sub Subject, p *Profile) []model.Finding {
 			paths = paths[:maxPathFindings]
 		}
 		// When the values are mostly JSON or serialized data, the paths
-		// say more than the column name; keep only what a preset knows.
+		// say more than the column name; keep only what a preset knows, and
+		// a secret's name: under credentials the whole document is one, and
+		// a password found inside says nothing of the pin or the key beside
+		// it.
 		if len(paths) > 0 && hint == nil && p.Structured*2 >= p.NonEmpty {
 			kept := out[:0]
 			for _, f := range out {
-				if f.Source != "name" {
+				if f.Source != "name" || f.Category == model.CatSecret {
 					kept = append(kept, f)
 				}
 			}

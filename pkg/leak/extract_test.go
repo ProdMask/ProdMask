@@ -98,6 +98,8 @@ func TestExtractKinds(t *testing.T) {
 		{name: "short payment token", w: wants{whole: []model.LeakKind{model.LeakPaymentToken}}, v: "cus_AbC", want: nil},
 		{name: "hex digest as a password hash", w: wants{whole: []model.LeakKind{model.LeakPasswordHash}}, v: "5f4dcc3b5aa765d61d8327deb882cf99", want: []string{"password_hash:5f4dcc3b5aa765d61d8327deb882cf99"}},
 		{name: "whole secret", w: wants{whole: []model.LeakKind{model.LeakSecret}}, v: "mYc0mplic4tedApiT0ken", want: []string{"secret:mYc0mplic4tedApiT0ken"}},
+		{name: "secrets in JSON", w: wants{whole: []model.LeakKind{model.LeakSecret}}, v: `{"login":"shop","pin":"4815"}`, want: []string{`secret:{"login":"shop","pin":"4815"}`}},
+		{name: "a pin beside an address", w: wants{whole: []model.LeakKind{model.LeakSecret}}, v: `{"login":"jane@shop-mail.dev","pin":"4815"}`, want: []string{"email:jane@shop-mail.dev"}},
 		{name: "short whole secret", w: wants{whole: []model.LeakKind{model.LeakSecret}}, v: "abc123", want: nil},
 		{name: "whole secret of few characters", w: wants{whole: []model.LeakKind{model.LeakSecret}}, v: "aaaaaaaabbbbbbbbcccccccc", want: nil},
 		{name: "too long to be a whole value", w: wants{whole: []model.LeakKind{model.LeakSecret}}, v: strings.Repeat("aB3dE6gH9", 100), want: nil},
