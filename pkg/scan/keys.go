@@ -320,7 +320,7 @@ type kvRead struct {
 	rows      int // rows read besides the window
 	warnings  []string
 	failed    []string // the warnings about statements that failed or timed out
-	stopped   string   // why the first of them did
+	stopped   string   // why the first of them did, or that the preset's keys need an index
 	// The key-shape guard's verdict on a table found without a preset:
 	// keyed by data, so judged as a plain table; and how many of its keys
 	// look like people's names.
@@ -655,7 +655,10 @@ func (kv *kvRead) probe(ctx context.Context, sm *sample.Sampler, t *model.Table,
 		}
 		got, err = sm.ProbeScan(ctx, t, keyCol, valueCol, lookups, valueLen, kv.limit(b))
 	default:
-		kv.warn(fmt.Sprintf("the keys presets know were not probed in %s: %s", t.Name, why))
+		kv.warn(fmt.Sprintf("the keys presets know were not probed in %s.%s: %s", t.Name, keyCol.Name, why))
+		if kv.limit(b) > 0 && kv.stopped == "" { // with bytes left, only a missing index stops it
+			kv.stopped = model.NoIndex
+		}
 		return
 	}
 	kv.spend(got.Bytes, b)

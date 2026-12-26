@@ -49,7 +49,7 @@ func judgeTable(res *model.Result, t *model.Table, ts model.TableSummary, meta *
 	}
 	if kv != nil {
 		ts.RowsSampled += kv.rows
-		ts.ReadFailed = len(kv.failures()) > 0
+		ts.ReadFailed = kv.stopped != ""
 		if kv.demoted {
 			// Keyed by data, such as people's names: judged as a
 			// plain table, whose key column may hold the names.
@@ -121,8 +121,8 @@ const rowSubjectRows = 50
 // readRowSubjects reads the columns whose data depends on the row, such as
 // the titles of WordPress privacy requests. Each runs only when an index
 // leads with the column its condition filters on, so no subject needs a
-// full scan. It returns what was read, the warnings for what wasn't, and the
-// reads that failed, each with the severity of what its rows hold.
+// full scan. It returns what was read, the warnings for what wasn't, and those
+// reads again for a gate, each with the severity of what its rows hold.
 func readRowSubjects(ctx context.Context, sm *sample.Sampler, t *model.Table, pr *preset.Result) ([]rowRead, []string, []model.Unfinished) {
 	var (
 		out    []rowRead
@@ -139,6 +139,7 @@ func readRowSubjects(ctx context.Context, sm *sample.Sampler, t *model.Table, pr
 		}
 		if !t.KeyIndex(rs.IndexColumn).Found {
 			warns = append(warns, fmt.Sprintf("skipped the rows where %s in %s: no index on %s", rs.Where, t.Name, rs.IndexColumn))
+			failed = append(failed, model.Unfinished{What: model.UnfinishedRead, CouldHide: rs.Hint.Category.Info().Severity, Why: model.NoIndex})
 			continue
 		}
 		vals, err := sm.Where(ctx, t, c, rs.Where, rowSubjectRows)

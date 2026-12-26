@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ProdMask/ProdMask/pkg/detect"
 	"github.com/ProdMask/ProdMask/pkg/model"
 	"github.com/ProdMask/ProdMask/pkg/preset"
 	"github.com/ProdMask/ProdMask/pkg/sample"
@@ -787,19 +788,31 @@ func TestDumpRowSubjects(t *testing.T) {
 	}
 }
 
-func TestDumpRowSubjectWithoutIndex(t *testing.T) {
-	var b strings.Builder
-	b.WriteString(wpPosts(""))
-	b.WriteString("INSERT INTO `wp_posts` VALUES (1,'user_request','req@shop.example');\n")
-	res, _ := scanDump(t, b.String(), nil)
-	want := "skipped the rows where post_type = 'user_request' in wp_posts: no index on post_type"
-	if !strings.Contains(strings.Join(res.Warnings, "\n"), want) {
-		t.Errorf("warnings %v, want %q", res.Warnings, want)
+// TestRowSubjectWithoutIndex: without an index on post_type, a server would
+// have to read all of wp_posts to find the privacy requests, so a scan leaves
+// them out, warns, and counts the check for the gate. A dump is read whole
+// anyway, so there they are read.
+func TestRowSubjectWithoutIndex(t *testing.T) {
+	res, _ := scanDump(t, wpPosts("")+"INSERT INTO `wp_posts` VALUES (1,'user_request','req@shop.example');\n", nil)
+	if len(res.Warnings) > 0 || len(res.Unfinished) > 0 {
+		t.Errorf("a dump: warnings %q and unfinished %v, want none", res.Warnings, res.Unfinished)
 	}
-	for _, f := range res.Findings {
-		if f.Table == "wp_posts" && f.Where != "" && f.Sampled > 0 {
-			t.Errorf("a row subject was read without an index: %+v", f)
-		}
+	if !slices.ContainsFunc(res.Findings, func(f model.Finding) bool {
+		return f.Table == "wp_posts" && f.Where != "" && f.Category == model.CatEmail && f.Sampled == 1
+	}) {
+		t.Errorf("a dump: the requests' titles weren't read: %+v", res.Findings)
+	}
+
+	posts := &model.Table{Name: "wp_posts", Columns: []*model.Column{{Name: "post_type"}, {Name: "post_title"}}}
+	pr := &preset.Result{RowSubjects: []preset.RowSubject{{Table: "wp_posts", Column: "post_title", Where: "post_type = 'user_request'", IndexColumn: "post_type",
+		Hint: &detect.Hint{Category: model.CatEmail}}}}
+	rows, warnings, unfinished := readRowSubjects(context.Background(), nil, posts, pr)
+	want := []string{"skipped the rows where post_type = 'user_request' in wp_posts: no index on post_type"}
+	if len(rows) > 0 || !slices.Equal(warnings, want) {
+		t.Errorf("a server: %d reads and warnings %q, want none and %q", len(rows), warnings, want)
+	}
+	if want := []model.Unfinished{{What: "platform read", CouldHide: model.SeverityHigh, Why: "no index"}}; !slices.Equal(unfinished, want) {
+		t.Errorf("a server: unfinished %v, want %v", unfinished, want)
 	}
 }
 

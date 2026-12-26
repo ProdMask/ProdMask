@@ -472,3 +472,52 @@ func lostKey(whole, res *Result) string {
 	}
 	return ""
 }
+
+// TestWithoutIndexes checks a WordPress whose tables lost their indexes, as a
+// bad import leaves them. The options are read all the same. A count of the
+// Contact Form 7 forms would read all of two big tables, so it's skipped, with a
+// warning, and counts for the gate.
+func TestWithoutIndexes(t *testing.T) {
+	schema := schemaOf(map[string][]string{
+		"wp_options":  {"option_name", "option_value"},
+		"wp_posts":    {"ID", "post_type", "post_status", "post_title"},
+		"wp_postmeta": {"post_id", "meta_key", "meta_value"},
+	})
+	server := &fakeServer{
+		settings: map[string]string{"wp_options/woocommerce_version": "9.4.0", "wp_options/ops_recipient": "ops@fixture-store.gr"},
+		answers: []answer{
+			{text: "SELECT option_name FROM", rows: [][]string{{"ops_recipient"}}},
+			{text: "LIMIT 50", rows: [][]string{{"woocommerce_wc_memberships_ending_settings", `{"enabled":"yes"}`}}},
+		},
+	}
+	db := sql.OpenDB(server)
+	defer db.Close()
+	res := Detect(context.Background(), db, schema, "auto", time.Minute)
+	if got, want := effects(res, "wp_options"), []string{"high email members", "medium email store staff woocommerce_new_order_settings", "medium email staff"}; !slices.Equal(got, want) {
+		t.Errorf("side effects %q, want %q", got, want)
+	}
+	if want := []string{"skipped the Contact Form 7 check of wp_posts: no index on post_type or on post_id of wp_postmeta"}; !slices.Equal(res.Warnings, want) {
+		t.Errorf("warnings %q, want %q", res.Warnings, want)
+	}
+	if want := []model.Unfinished{{What: "platform read", CouldHide: model.SeverityMedium, Why: "no index"}}; !slices.Equal(res.Unfinished, want) {
+		t.Errorf("unfinished %v, want %v", res.Unfinished, want)
+	}
+
+	// The warning names the index to make.
+	posts, meta := schema.Table("wp_posts"), schema.Table("wp_postmeta")
+	types := []model.Index{{Name: "type_status", Columns: []string{"post_type"}}}
+	ids := []model.Index{{Name: "post_id", Columns: []string{"post_id"}}}
+	for _, c := range []struct {
+		posts, meta []model.Index
+		want        []string
+	}{
+		{types, nil, []string{"skipped the Contact Form 7 check of wp_posts: no index on post_id of wp_postmeta"}},
+		{nil, ids, []string{"skipped the Contact Form 7 check of wp_posts: no index on post_type"}},
+		{types, ids, nil},
+	} {
+		posts.Indexes, meta.Indexes = c.posts, c.meta
+		if got := Detect(context.Background(), db, schema, "auto", time.Minute).Warnings; !slices.Equal(got, c.want) {
+			t.Errorf("warnings %q, want %q", got, c.want)
+		}
+	}
+}

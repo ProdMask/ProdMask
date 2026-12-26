@@ -460,8 +460,9 @@ type TableSummary struct {
 	PossibleAction       string `json:"possible_action,omitempty"`
 	PossibleActionReason string `json:"possible_action_reason,omitempty"`
 	Error                string `json:"error,omitempty"`
-	// ReadFailed says a statement reading this key/value table's keys failed,
-	// so some keys may have gone unjudged. The warnings say which statement.
+	// ReadFailed says a statement reading this key/value table's keys failed, or
+	// wasn't sent for lack of an index, so some keys may have gone unjudged. The
+	// warnings say which.
 	ReadFailed bool `json:"read_failed,omitempty"`
 }
 
@@ -530,9 +531,11 @@ type Unfinished struct {
 	Why       string   `json:"why"` // from a closed list, such as "timed out"
 }
 
-// NoRight is why the rest of a database was left unread: the login has no right
-// to it.
-const NoRight = "no right"
+// Why something was left unread, where no statement failed.
+const (
+	NoIndex = "no index" // it would have read a whole big table
+	NoRight = "no right" // the login's
+)
 
 // PartOfDatabase says why a scan may not have seen all of the database, or
 // nothing when it did, and whether the login was denied it.

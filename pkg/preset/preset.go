@@ -72,8 +72,8 @@ type RowSubject struct {
 	// Where selects the rows. It is a constant written in the preset,
 	// never text from the database.
 	Where string
-	// IndexColumn must lead an index, so the rows are found without a
-	// full scan; without one the subject is skipped.
+	// IndexColumn must lead an index, so a server finds the rows without a
+	// full scan; without one the subject is skipped there.
 	IndexColumn string
 	Hint        *detect.Hint
 }

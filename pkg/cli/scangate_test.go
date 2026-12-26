@@ -334,6 +334,9 @@ func TestScanStatus(t *testing.T) {
 			"prodmask: 2 platform reads couldn't be finished (1 MySQL error 1142, 1 MySQL error 1146), " +
 				"so the --fail-on high gate fails. The report's warnings name them.\n"},
 		{"a read below the threshold", model.Result{Tables: listed("table"), Unfinished: []model.Unfinished{read(high, "timed out")}}, critical, ExitOK, ""},
+		{"a check with no index", model.Result{Tables: listed("table"), Unfinished: []model.Unfinished{read(high, "no index")}}, high, ExitError,
+			"prodmask: 1 platform read couldn't be finished (1 no index), so the --fail-on high gate fails. The report's warnings name it. " +
+				"Where an index is missing, the warning says on which column.\n"},
 		{"one table", model.Result{Tables: listed("table"), Unfinished: []model.Unfinished{table("timed out")}}, critical, ExitError,
 			"prodmask: 1 table couldn't be finished (1 timed out), so the --fail-on critical gate fails. The report's warnings name it." + longer + "\n"},
 		{"no gate, a login that isn't allowed to read it all", partly, none, ExitOK, ""},

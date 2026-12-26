@@ -65,8 +65,9 @@ names, counts and categories, never the sampled values.
 
 Exit status: 0 done, 1 error, 2 bad usage, 3 found something at or above
 --fail-on. With --fail-on it is also 1 when it couldn't look: no table to
-read, a failed read that could hide a finding at or above it, or a login that
-isn't allowed to read the whole database, which --fail-except accepts.
+read, a failed or skipped read that could hide a finding at or above it, or a
+login that isn't allowed to read the whole database, which --fail-except
+accepts.
 
 With --dump FILE it scans a SQL dump file in place of a database, to check
 what a masker left behind. It reads the file twice, without a server: the
@@ -387,6 +388,9 @@ func unfinishedLine(all []model.Unfinished, threshold model.Severity, failOn str
 		strings.Join(what, " and "), strings.Join(why, ", "), failOn, them)
 	if reasons["timed out"] > 0 {
 		line += " If reads time out, try a longer --timeout."
+	}
+	if reasons[model.NoIndex] > 0 {
+		line += " Where an index is missing, the warning says on which column."
 	}
 	return line
 }

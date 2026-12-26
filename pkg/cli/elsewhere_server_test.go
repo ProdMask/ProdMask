@@ -1,11 +1,48 @@
 package cli
 
 import (
+	"database/sql"
 	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
 )
+
+// TestScanWithoutIndexes scans a shop whose tables lost their indexes, as a bad
+// import leaves them. Its settings are read all the same. The checks that would
+// read all of its posts are left out, and count for a gate they could matter to.
+func TestScanWithoutIndexes(t *testing.T) {
+	dsn := makeDatabase(t, "prodmask_cli_fixture_no_index", append(shopTables(),
+		"ALTER TABLE wp_options DROP INDEX option_name", "ALTER TABLE wp_posts DROP INDEX type_status", "ALTER TABLE wp_postmeta DROP INDEX post_id")...)
+	check := func(failOn string, want int, says string) scanned {
+		t.Helper()
+		code, res, said := scanJSON(t, dsn, "--fail-on", failOn)
+		if code != want || said != says {
+			t.Errorf("--fail-on %s: status %d, want %d, and it says\n%swant\n%s", failOn, code, want, said, says)
+		}
+		for _, w := range []string{"skipped the Contact Form 7 check of wp_posts: no index on post_type or on post_id of wp_postmeta",
+			"skipped the rows where post_type = 'user_request' in wp_posts: no index on post_type"} {
+			if !slices.Contains(res.Warnings, w) {
+				t.Errorf("--fail-on %s: warnings %q, want %q among them", failOn, res.Warnings, w)
+			}
+		}
+		return res
+	}
+	check("critical", ExitOK, "")
+	check("high", ExitError, "prodmask: 1 platform read couldn't be finished (1 no index), so the --fail-on high gate fails. The report's warnings name it. Where an index is missing, the warning says on which column.\n")
+
+	db, err := sql.Open("mysql", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec("INSERT INTO wp_options (option_name, option_value) VALUES ('ops_recipient', 'ops@fixture-store.gr')"); err != nil {
+		t.Fatal(err)
+	}
+	if res := check("critical", ExitOK, ""); !slices.Contains(res.SideEffects, effect{"email staff", "", "medium", 1}) {
+		t.Errorf("side effects %+v, want the recipient's among them", res.SideEffects)
+	}
+}
 
 // linksOf scans a database, and returns the links in its report.
 func linksOf(t *testing.T, dsn string) []string {

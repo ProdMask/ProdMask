@@ -271,14 +271,10 @@ func (e *env) recipientSettings(prefixes []string) {
 	examples := map[string]bool{}
 	for _, p := range prefixes {
 		opts := p + "options"
-		t := e.table(opts)
-		if t == nil || !t.KeyIndex("option_name").Found {
-			if t != nil {
-				e.warn(fmt.Sprintf("skipped the recipient settings of %s: no index on option_name", opts))
-			}
+		if !e.has(opts, "option_name", "option_value") {
 			continue
 		}
-		// Names first, from the index alone; then the values of those rows.
+		// Names first, from the index where there is one; then the values of those rows.
 		rows, err := e.rows(model.SeverityMedium, "SELECT option_name FROM "+sample.QuoteIdent(opts)+" WHERE option_name LIKE ? LIMIT 500", "%recipient%")
 		if err != nil {
 			e.warn(fmt.Sprintf("could not read the recipient settings of %s", opts))
@@ -337,8 +333,16 @@ func (e *env) contactForm7(prefixes []string) {
 		if pt == nil || mt == nil || !e.has(posts, "post_type", "post_status") || !e.has(meta, "post_id", "meta_key", "meta_value") {
 			continue
 		}
-		if !pt.KeyIndex("post_type").Found || !mt.KeyIndex("post_id").Found {
-			e.warn(fmt.Sprintf("skipped the Contact Form 7 check of %s: no index on post_type or post_id", posts))
+		var missing []string
+		if !pt.KeyIndex("post_type").Found {
+			missing = append(missing, "on post_type")
+		}
+		if !mt.KeyIndex("post_id").Found {
+			missing = append(missing, "on post_id of "+meta)
+		}
+		if len(missing) > 0 {
+			e.warn(fmt.Sprintf("skipped the Contact Form 7 check of %s: no index %s", posts, strings.Join(missing, " or ")))
+			e.res.Unfinished = append(e.res.Unfinished, model.Unfinished{What: model.UnfinishedRead, CouldHide: model.SeverityMedium, Why: model.NoIndex})
 			continue
 		}
 		q := "SELECT COUNT(DISTINCT p.ID) FROM " + sample.QuoteIdent(posts) + " p JOIN " + sample.QuoteIdent(meta) +
@@ -377,11 +381,7 @@ func (e *env) membershipEmails(shops []string) {
 	var table string
 	for _, p := range shops {
 		opts := p + "options"
-		t := e.table(opts)
-		if t == nil || !t.KeyIndex("option_name").Found {
-			if t != nil {
-				e.warn(fmt.Sprintf("skipped the WooCommerce Memberships emails of %s: no index on option_name", opts))
-			}
+		if !e.has(opts, "option_name", "option_value") {
 			continue
 		}
 		rows, err := e.rows(model.SeverityHigh, "SELECT option_name, LEFT(option_value, 65535) FROM "+sample.QuoteIdent(opts)+

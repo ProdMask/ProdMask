@@ -1130,8 +1130,8 @@ func (d *dumpRun) newTable(t *model.Table, t1 *p1Table) *dumpTable {
 	return dt
 }
 
-// rowSubjects plans the collectors of the table's row subjects, by the live
-// rule: no index on the column the rows are found by, no read.
+// rowSubjects plans the collectors of the table's row subjects. The file is read
+// whole anyway, so they need no index, as they do on a server.
 func (d *dumpRun) rowSubjects(dt *dumpTable) {
 	t := dt.t
 	for _, rs := range d.pr.RowSubjects {
@@ -1140,10 +1140,6 @@ func (d *dumpRun) rowSubjects(dt *dumpTable) {
 		}
 		c := t.Column(rs.Column)
 		if c == nil {
-			continue
-		}
-		if !t.KeyIndex(rs.IndexColumn).Found {
-			dt.warns = append(dt.warns, fmt.Sprintf("skipped the rows where %s in %s: no index on %s", rs.Where, t.Name, rs.IndexColumn))
 			continue
 		}
 		cond, ok := parseCond(rs.Where)

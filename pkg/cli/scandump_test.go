@@ -364,7 +364,7 @@ func TestScanDumpFlags(t *testing.T) {
 	// The usage text says what --dump reads and what it doesn't check.
 	_, _, help := run(New("1.2.3"), "scan", "-h")
 	for _, s := range []string{"-dump string", "-database string", "reads the file twice", "side effects", "IDENTIFIED BY",
-		"looks cut short, unless --fail-except \"the rest of the dump\" is given",
+		"looks cut short, unless --fail-except \"the rest of the dump\" is given", "a failed or skipped read that could hide a finding",
 		"\"the rest of the database\", for a login", "\"the rest of the dump\", with --dump"} {
 		if !strings.Contains(help, s) {
 			t.Errorf("scan -h has no %q", s)

@@ -1215,7 +1215,6 @@ func checkSampled(t *testing.T, res *model.Result) {
 		switch {
 		case strings.Contains(w, "were sampled, not listed"):
 			sampled++
-		case strings.Contains(w, "no index on option_name"): // the unindexed copy skips the settings checks
 		case !strings.Contains(w, "scan user can change"):
 			t.Errorf("unexpected warning: %s", w)
 		}

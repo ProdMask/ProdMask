@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -290,6 +291,43 @@ func TestProbeHow(t *testing.T) {
 		got, why := probeHow(c.f, c.big, c.bytesLeft, &b)
 		if got != c.want || !strings.Contains(why, c.why) {
 			t.Errorf("%s: %d %q, want %d %q", c.name, got, why, c.want, c.why)
+		}
+	}
+}
+
+// TestProbeWithoutIndex checks a table too big to search for the keys a preset
+// knows. Where an index on them is all that's missing, the gates count it, also
+// leak-check's, which goes by the table's summary.
+func TestProbeWithoutIndex(t *testing.T) {
+	key, value := &model.Column{Name: "meta_key", DataType: "varchar"}, &model.Column{Name: "meta_value", DataType: "longtext"}
+	posts := &model.Table{Name: "wp_postmeta", Columns: []*model.Column{key, value}}
+	big := tableFacts{rows: 5000000, bytes: 100 << 20, serverTimeout: true}
+	indexed := big
+	indexed.index = model.IndexUse{Found: true}
+	for _, c := range []struct {
+		name            string
+		f               tableFacts
+		b               budget
+		why, unfinished string
+		before          string // what stopped an earlier read
+	}{
+		{"no index", big, budget{bytes: scanBytes}, "its key column has no index, and the scan's budget for full scans was spent", "no index", ""},
+		{"no index, after a read that failed", big, budget{bytes: scanBytes}, "its key column has no index, and the scan's budget for full scans was spent", "timed out", "timed out"},
+		{"no index, and no bytes left", big, budget{}, "the byte budget was spent", "", ""},
+		{"an index, and no bytes left", indexed, budget{}, "the byte budget was spent", "", ""},
+	} {
+		kv := newKVRead()
+		kv.left, kv.stopped = scanBytes, c.before
+		meta := &preset.MetaTable{Key: "meta_key", Value: "meta_value", Probe: []string{"_billing_phone"}}
+		kv.probe(context.Background(), nil, posts, meta, key, value, 100, c.f, Options{}, &c.b)
+		want := []string{"the keys presets know were not probed in wp_postmeta.meta_key: " + c.why}
+		if !slices.Equal(kv.warnings, want) || kv.stopped != c.unfinished {
+			t.Errorf("%s: warnings %q and unfinished %q, want %q and %q", c.name, kv.warnings, kv.stopped, want, c.unfinished)
+		}
+		res := &model.Result{}
+		judgeTable(res, posts, model.TableSummary{}, meta, nil, kv, nil, nil, &preset.Result{}, scanLimits)
+		if got := res.Tables[0].ReadFailed; got != (c.unfinished != "") {
+			t.Errorf("%s: the table's summary says that a read failed: %v", c.name, got)
 		}
 	}
 }
