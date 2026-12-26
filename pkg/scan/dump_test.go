@@ -1,6 +1,7 @@
 package scan
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -1039,4 +1040,31 @@ func ikeyOf(k *big.Int) ikey {
 		panic("a key the tests built doesn't parse: " + k.String())
 	}
 	return key
+}
+
+// TestApplicationPasswords checks that a copy is told to leave WordPress's
+// application passwords out: the value is a list, which no staging password
+// fits. WordPress 6.8 and later store them with another hash.
+func TestApplicationPasswords(t *testing.T) {
+	for name, hash := range map[string]string{
+		"before WordPress 6.8": "$P$B" + strings.Repeat("x7Y", 10),
+		"WordPress 6.8":        "$generic$" + strings.Repeat("aB3+", 10),
+	} {
+		list := fmt.Sprintf(`a:1:{i:0;a:3:{s:4:"name";s:9:"Phone app";s:8:"password";s:%d:"%s";s:7:"created";i:1766000000;}}`, len(hash), hash)
+		res, _ := scanDump(t, wpPosts("")+
+			"CREATE TABLE `wp_users` (`ID` bigint unsigned NOT NULL AUTO_INCREMENT, `user_login` varchar(60), `user_pass` varchar(255), PRIMARY KEY (`ID`));\n"+
+			"CREATE TABLE `wp_usermeta` (`umeta_id` bigint unsigned NOT NULL AUTO_INCREMENT, `user_id` bigint unsigned NOT NULL, "+
+			"`meta_key` varchar(255), `meta_value` longtext, PRIMARY KEY (`umeta_id`), KEY `meta_key` (`meta_key`(191)));\n"+
+			"INSERT INTO `wp_usermeta` VALUES (1,1,'_application_passwords','"+list+"');\n", nil)
+		var got []string
+		for _, f := range res.Findings {
+			if f.MetaKey == "_application_passwords" {
+				got = append(got, fmt.Sprintf("%s %s %s %s", cmp.Or(f.Path, "the key"), f.Category, f.Severity, f.Mask))
+			}
+		}
+		slices.Sort(got)
+		if want := []string{"[].password password_hash high staging_password", "the key password_hash high delete"}; !slices.Equal(got, want) {
+			t.Errorf("%s: findings %q, want %q", name, got, want)
+		}
+	}
 }

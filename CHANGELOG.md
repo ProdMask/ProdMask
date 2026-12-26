@@ -58,6 +58,8 @@ On Laravel, a table named `sessions`, `jobs`, `failed_jobs` or `cache` is now ta
 
 On a WordPress network, a table that a plugin made for the second or a later site is now linked to that site's own posts, terms or comments. Until now a scan linked it to those of the first site, in its report and in the starter config. The same goes for a second Magento shop in one database.
 
+The starter config now suggests `delete` for WordPress's application passwords. It suggested `staging_password`, which would put one password where WordPress keeps a list of them.
+
 `leak-check compare --dump --fail-on` now fails on every dump that looks cut short: with status 1, or with 3 as before when a real value at or above `--fail-on` turns up. Until now it could pass one, such as where the dump stopped once every column the hash file names was read. For a file cut on purpose, `--fail-except "the rest of the dump"` accepts the cut, as in `scan --dump`. A command that already has those words, for a hash file made from a cut dump, accepts a cut in the dump it reads too, so there such a dump can still pass, now with a line on standard error. A table that's stopped or not in the dump still needs its own name.
 
 Laravel's queues, Magento's cron jobs and WooCommerce's scheduled actions with equal counts are now listed in the order of their names. Until now the server chose their order, and with it which three a report names, so two scans of the same data could give different reports. A `--fail-on` gate's outcome doesn't change.

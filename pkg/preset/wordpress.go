@@ -167,7 +167,7 @@ func (e *env) wordpressUsers(b string) {
 				Note: "login sessions, with IP addresses and user agents"},
 			"community-events-location": metaHint(wp, model.CatGeo, "IP address and city saved by the dashboard events widget"),
 			"description":               metaHint(wp, model.CatFreeText, "user biography"),
-			"_application_passwords":    metaHint(wp, model.CatPasswordHash, "application password hashes"),
+			"_application_passwords":    {Category: model.CatPasswordHash, Mask: "delete", Source: "preset:" + wp, Note: "application password hashes"},
 		},
 		Probe: []string{"first_name", "last_name", "nickname", "description", "session_tokens",
 			"billing_email", "billing_phone", "billing_address_1", "shipping_address_1"},
