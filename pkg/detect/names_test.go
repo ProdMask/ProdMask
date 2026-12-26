@@ -265,6 +265,32 @@ func TestMatchName(t *testing.T) {
 		{"wp_options", "acme_senha_esquecida", "", ""},
 		{"wp_options", "wachtwoord_vergeten_pagina", "", ""},
 		{"benutzer", "passwort_geaendert", "varchar", ""},
+		// Keys that say in their name that they are secret.
+		{"wp_options", "encryption_key", "", model.CatSecret},
+		{"wp_options", "acme_data_at_rest_encryption_key", "", model.CatSecret},
+		{"wp_options", "encryptionKey", "", model.CatSecret},
+		{"core_config_data", "acme/security/encryption_key", "", model.CatSecret},
+		{"stores", "shared_key", "varchar", model.CatSecret},
+		{"vpn_peers", "pre_shared_key", "varchar", model.CatSecret},
+		{"users", "passkey", "varchar", model.CatSecret},
+		{"wp_options", "acme_pass_key", "", model.CatSecret},
+		{"mailboxes", "app_pass", "varchar", model.CatSecret},
+		{"wp_options", "encryption_key_version", "", ""},
+		{"wp_options", "encryption_key_id", "", ""},
+		{"wp_options", "public_encryption_key", "", ""},
+		{"wp_options", "shared_key_type", "", ""},
+		{"wp_options", "enable_passkey", "", ""},
+		{"wp_options", "passkey_count", "", ""},
+		{"wp_options", "season_pass_key", "", ""},
+		{"lifts", "ski_pass_key", "varchar", ""},
+		{"wp_options", "in_app_pass", "", ""},
+		{"tickets", "app_pass", "varchar", ""},
+		// Words that say too little: a public key, a file, a field to hash by.
+		{"wp_options", "signing_key", "", ""},
+		{"wp_options", "hash_key", "", ""},
+		{"wp_options", "key", "", ""},
+		{"wp_options", "pin", "", ""},
+		{"wp_options", "auth", "", ""},
 		// Names that describe passwords rather than hold one.
 		{"settings", "password_type", "varchar", ""},
 		{"settings", "password_mode", "varchar", ""},
@@ -685,17 +711,18 @@ func TestNewWordsStayApart(t *testing.T) {
 	}
 }
 
-// TestNewRulesKeepOut: the words of the rules for a system's pass and for a
-// password in other languages don't join those that split run-together names,
-// guard keys and read labels. pass was one of the rule words before.
+// TestNewRulesKeepOut: the words of the rules for a system's pass, for a
+// password in other languages and for keys don't join those that split
+// run-together names, guard keys and read labels. pass, app and key were
+// among the rule words before.
 func TestNewRulesKeepOut(t *testing.T) {
 	for _, w := range strings.Fields("live prod production test sandbox passwort kennwort contrasena contrase\u00f1a senha haslo has\u0142o " +
-		"mot de passe motdepasse wachtwoord") {
+		"mot de passe motdepasse wachtwoord encryption shared passkey") {
 		if ruleWords[w] || fieldWords[w] || labelWords[w] {
 			t.Errorf("%q joined the words of the rules, the fields or the labels", w)
 		}
 	}
-	for _, n := range strings.Fields("demot detest livetest prodsandbox motdepasse passelive smspass soappass livepass testpass sandboxmode") {
+	for _, n := range strings.Fields("demot detest livetest prodsandbox motdepasse passelive smspass soappass livepass testpass sandboxmode sharedkey encryptionkey") {
 		if got := NameWords(n); len(got) != 1 {
 			t.Errorf("%s: split into %q", n, got)
 		}

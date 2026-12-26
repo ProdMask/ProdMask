@@ -196,6 +196,8 @@ func TestPasswordOtherNames(t *testing.T) {
 			model.CatPasswordHash, model.SeverityHigh, model.ConfidenceHigh, "staging_password"},
 		{"users' own hashes", subject("users", "auth_pass", "varchar"), hashes,
 			model.CatPasswordHash, model.SeverityHigh, model.ConfidenceHigh, "staging_password"},
+		{"mailboxes' own hashes", subject("mailboxes", "app_pass", "varchar"), hashes,
+			model.CatPasswordHash, model.SeverityHigh, model.ConfidenceHigh, "staging_password"},
 		{"users' own, typed", subject("users", "auth_pass", "varchar"), typed,
 			model.CatSecret, model.SeverityCritical, model.ConfidenceHigh, "null"},
 	})
@@ -254,6 +256,30 @@ func TestLonePassword(t *testing.T) {
 	for _, v := range []string{`{"password":"Password"}`, `{"password":"string"}`} {
 		if fs := module(v); len(fs) > 0 {
 			t.Errorf("%s: got %+v", v, fs)
+		}
+	}
+}
+
+// A key's name is a secret's whatever it holds, but for a switch. An
+// app_pass is weighed as a password, as an app_password is.
+func TestSecretKeyNames(t *testing.T) {
+	arn := "arn:aws:kms:eu-central-1:111122223333:key/1234abcd"
+	for _, c := range []struct {
+		name, value string
+		sev         model.Severity
+	}{
+		{"acme_encryption_key", "default", model.SeverityHigh},
+		{"acme_encryption_key", arn, model.SeverityHigh},
+		{"acme_encryption_key", "1", model.SeverityLow},
+		{"acme_shared_key", "kQ7rT2vX", model.SeverityHigh},
+		{"acme_passkey", "AB12-cd34", model.SeverityHigh},
+		{"acme_pass_key", "AB12-cd34", model.SeverityHigh},
+		{"acme_app_pass", "kQ7rT2vX", model.SeverityCritical},
+		{"acme_app_password", "kQ7rT2vX", model.SeverityCritical},
+	} {
+		fs := Analyze(setting("wp_options", c.name), namedProfile(c.name, c.value))
+		if f := find(fs, model.CatSecret, ""); f == nil || f.Severity != c.sev || (c.sev != model.SeverityLow) != (f.Confidence > model.ConfidenceLow) {
+			t.Errorf("%s = %s: got %+v, want a %s secret", c.name, c.value, fs, c.sev)
 		}
 	}
 }

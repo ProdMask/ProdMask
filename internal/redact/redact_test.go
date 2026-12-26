@@ -239,8 +239,8 @@ func TestKeyValue(t *testing.T) {
 	}
 }
 
-// TestSecretSettings: a module's password doesn't show, by its setting's name
-// alone, nor does any part of a setting named for its secrets.
+// TestSecretSettings: a module's password or key doesn't show, by its
+// setting's name alone, nor does any part of a setting named for its secrets.
 func TestSecretSettings(t *testing.T) {
 	h := newHarness(false, nil, table("wp_options", "option_id int", "option_name varchar", "option_value longtext"),
 		table("core_config_data", "config_id int", "path varchar", "value text"))
@@ -251,6 +251,7 @@ func TestSecretSettings(t *testing.T) {
 	for _, c := range []struct{ stmt, name, value, kind string }{
 		{options, "acme_soap_pass", "kQ7rT2vX", "secret"},
 		{options, "acme_passwort", "kQ7rT2vX", "secret"},
+		{options, "acme_encryption_key", "kQ7rT2vX", "secret"},
 		{options, "acme_color", "kQ7rT2vX", ""},
 		{options, "acme_credentials", `{"login":"ada@mail.fixture.gr","pin":"4815","mode":"live"}`, "secret"},
 		{config, "sms/general/pass", "kQ7rT2vX", "secret"},

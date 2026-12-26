@@ -151,9 +151,13 @@ func aboutMessages(tokens, ctx []string) bool {
 	return anyIn(all, messageWords) || (anyIn(all, pmWords) && anyIn(all, peopleWords))
 }
 
-// passwordWords reports whether a matched alternative names a password.
+// passwordWords reports whether a matched alternative names a password. A
+// pass key is a key, as a passkey is.
 func passwordWords(alt []string) bool {
-	for _, w := range alt {
+	for i, w := range alt {
+		if i+1 < len(alt) && alt[i+1] == "key" {
+			continue
+		}
 		switch w {
 		case "pass", "password", "passwords", "passphrase", "pw",
 			"passwort", "kennwort", "contrasena", "contrase\u00f1a", "senha", "haslo", "has\u0142o", "passe", "motdepasse", "wachtwoord":
@@ -327,6 +331,8 @@ func buildRules() []nameRule {
 	// Before the last word they say that the first one is what the column holds:
 	// address_as_per_cnic is an address.
 	const linking = " per on in from of for by via with"
+	// Words that make a secret's name say something about one.
+	const secretNot = "count used limit type name " + timeWords + " version enabled ttl lifetime length scope scopes abilities"
 	// Words that make a password's name say something about one.
 	const passwordNot = "reset token changed change " + timeWords + " policy hint lifetime attempts failures failure strength algo " +
 		"algorithm requested nag generate endpoint lost " + passwordAbout
@@ -359,7 +365,20 @@ func buildRules() []nameRule {
 				"mailserver pass|email pass|app password|application password|login key|api signature|"+
 				"ftp pass|sftp pass|ssh pass|db pass|database pass|proxy pass|imap pass|pop pass|api pass|"+
 				"twitter ckey|twitter csecret|twitter asecret|twitter atoken",
-			"count used limit type name "+timeWords+" version enabled ttl lifetime length scope scopes abilities"),
+			secretNot),
+		func() nameRule {
+			// Keys that say in their own name that they are secret.
+			r := rule(model.CatSecret, tStr|tBin, "encryption key|shared key", "public")
+			r.last, r.keepOut = true, true
+			return r
+		}(),
+		func() nameRule {
+			// A passkey, and an application's password written short. A
+			// season_pass_key, an in_app_pass and tickets.app_pass are tickets.
+			r := rule(model.CatSecret, tStr|tBin, "passkey|pass key|app pass", "in public "+passNot)
+			r.last, r.ctxExclude, r.keepOut = true, words("event events ticket tickets"), true
+			return r
+		}(),
 		// pass alone: a person's password (admin.pass), or a service's
 		// (smtp.pass), by the words around it. People, accounts and logins
 		// come first: mail and FTP servers keep their users' hashes in tables
