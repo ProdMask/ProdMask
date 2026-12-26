@@ -323,7 +323,7 @@ func (p *phpParser) parse(path []string, depth int) bool {
 			return false
 		}
 		v := s[start : start+n]
-		if !strings.HasPrefix(s[start+n:], `";`) {
+		if !strings.HasPrefix(s[start+n:], phpMark) || loose(v) {
 			return false
 		}
 		p.i = start + n + 2
@@ -424,7 +424,7 @@ func (p *phpParser) key(path []string) (string, bool) {
 			return "", false
 		}
 		k := p.s[p.i+1 : p.i+1+n]
-		if p.s[p.i+1+n:p.i+1+n+2] != `";` {
+		if p.s[p.i+1+n:p.i+1+n+2] != phpMark || loose(k) {
 			return "", false
 		}
 		p.i += 1 + n + 2
@@ -435,6 +435,23 @@ func (p *phpParser) key(path []string) (string, bool) {
 		return normKey(k), true
 	}
 	return "", false
+}
+
+// phpMark ends every string.
+const phpMark = `";`
+
+// rePHPHead matches the start of a string, or of an enum's case.
+var rePHPHead = regexp.MustCompile(`\b[sE]:\d+:"`)
+
+// loose reports whether text, taken for a string's, may be more than that
+// string or less: a string starts in it after a mark, or the last that starts
+// in it has no end. A length that no longer fits its text, as after a search
+// and replace in a dump, gives such a text where it lands on a mark by chance.
+// A reader that went on there would take values for keys, and show them in a
+// finding's path.
+func loose(text string) bool {
+	heads := rePHPHead.FindAllStringIndex(text, -1)
+	return heads != nil && (strings.Contains(text[:heads[0][0]], phpMark) || !strings.Contains(text[heads[len(heads)-1][1]:], phpMark))
 }
 
 // length reads the "x:N:" header and returns N, leaving p.i after the colon.
