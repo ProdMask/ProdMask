@@ -9,7 +9,8 @@ import (
 // complete token appears in the repository.
 
 func TestIsEmail(t *testing.T) {
-	for _, s := range []string{"jane.doe@mail.fixture.gr", "a+b@sub.domain.co.uk", "o'brien@shop.ie"} {
+	// A name such as the last one, a file's, has always read as one.
+	for _, s := range []string{"jane.doe@mail.fixture.gr", "a+b@sub.domain.co.uk", "o'brien@shop.ie", "jane@mail.fixture.gr.sql"} {
 		if !IsEmail(s) {
 			t.Errorf("IsEmail(%q) = false", s)
 		}
@@ -22,8 +23,21 @@ func TestIsEmail(t *testing.T) {
 	if !reservedEmail("user1@example.com") || !reservedEmail("x@shop.test") || reservedEmail("x@fixture.gr") {
 		t.Error("reservedEmail misjudged a domain")
 	}
-	if !containsEmail("please write to jane.doe@mail.fixture.gr today") || containsEmail("see logo@2x.png") {
-		t.Error("containsEmail misjudged text")
+	for s, want := range map[string]bool{
+		"please write to jane.doe@mail.fixture.gr today": true,
+		"_jane.doe@mail.fixture.gr_":                     true,
+		"jane.doe@mail.fixture.gr.pdf":                   true,
+		"see logo@2x.png":                                false,
+		"see vue@3.4.0.min.js":                           false,
+		"logo@2x.png for jane@mail.fixture.gr":           true,
+		"see htmx@latest.min.js":                         false,
+		"backup@db.server.tar.gz":                        false,
+		"react@latest.umd.js or app@next.esm.js":         false,
+		"app@next.dist.css, dump@prod.db.sql.gz":         false,
+	} {
+		if containsEmail(s) != want {
+			t.Errorf("containsEmail(%q) = %v", s, !want)
+		}
 	}
 }
 

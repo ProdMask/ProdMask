@@ -59,6 +59,14 @@ func TestSpanEmails(t *testing.T) {
 		`{"note":"caf` + uEsc("00e9") + `jane@mail.fixture.gr"}`: {`caf` + uEsc("00e9") + `jane@mail.fixture.gr`},
 		`{"to":"jane` + uEsc("0040") + `mail.fixture.gr"}`:       {`jane` + uEsc("0040") + `mail.fixture.gr`},
 		`{"s":"a\\"}, then jane@mail.fixture.gr`:                 {"jane@mail.fixture.gr"},
+		// A _ right after it, and a file or a chat named after it.
+		"from _jane@mail.fixture.gr_ (Markdown)":        {"_jane@mail.fixture.gr"},
+		"uploads/jane@mail.fixture.gr_2026-05-01.pdf":   {"jane@mail.fixture.gr"},
+		"cache:jane@mail.fixture.gr_lang_en":            {"jane@mail.fixture.gr"},
+		"jane@mail.fixture.gr_nora@mail.fixture.gr":     {"jane@mail.fixture.gr", "nora@mail.fixture.gr"},
+		"avatars/jane@mail.fixture.gr.png":              {"jane@mail.fixture.gr"},
+		"icon@2x.min.png, vue@3.4.0.min.js, a@map.js":   nil,
+		"the locales sr@latin.utf8 and ks_in@deva.utf8": nil,
 	})
 	sp := FindSpans("ask a@example.com", SpanFinders())
 	if len(sp) != 1 || sp[0].Detail != "reserved" {
@@ -487,6 +495,9 @@ func TestSpanIPs(t *testing.T) {
 		"v6 2001:db8::1 and fe80::1%eth0 here":      {"2001:db8::1", "fe80::1"},
 		"mapped 2001:db8::192.0.2.1 is one address": {"2001:db8::192.0.2.1"},
 		"local 127.0.0.1, ::1 and 0.0.0.0":          nil,
+		"logs/2001:db8::1.txt and 2001:db8::2.":     {"2001:db8::1", "2001:db8::2"},
+		"2001:db8::1.csv":                           nil, // a letter from a to f after the dot reads on
+		"2001:db8::1_old":                           nil,
 		"version 1.8.5.4 and 1.2.3.4.5":             nil,
 		"Foo::bad() at 10:30:45, a::before":         nil,
 		`{"ip":"from\n203.0.113.7"}`:                {"203.0.113.7"},

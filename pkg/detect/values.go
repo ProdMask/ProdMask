@@ -9,8 +9,9 @@ import (
 
 var (
 	reEmail = regexp.MustCompile(`^[A-Za-z0-9.!#$%&'*+/=?^_-]+@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$`)
-	// Looser, for finding addresses inside text.
-	reEmailIn = regexp.MustCompile(`[A-Za-z0-9._%+-]+@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+([A-Za-z]{2,24})\b`)
+	// Looser, for finding addresses inside text: emailsIn reads the matches. A
+	// _ can come right after one, though \b counts it as a letter.
+	reEmailIn = regexp.MustCompile(`[A-Za-z0-9._%+-]+@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+([A-Za-z]{2,24})(?:\b|_)`)
 	reIPv4In  = regexp.MustCompile(`\b(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}\b`)
 	reCardIn  = regexp.MustCompile(`\b\d(?:[ -]?\d){12,18}\b`)
 	// A country code, with or without an area code in parentheses, or an area
@@ -31,6 +32,10 @@ var (
 
 // File extensions that follow an @ in image names like logo@2x.png.
 var notTLD = words("png jpg jpeg gif svg webp avif bmp ico tif tiff css js mjs map json xml txt pdf zip gz mp4 webm mov woff woff2 ttf")
+
+// What stands before a file's extension and isn't an address's end either, as in
+// htmx@latest.min.js and backup@db.server.tar.gz.
+var beforeExtension = words("min dist umd esm tar sql")
 
 // IsEmail reports whether s is one email address.
 func IsEmail(s string) bool {
@@ -104,12 +109,26 @@ func localIP(s string) bool {
 }
 
 func containsEmail(s string) bool {
-	for _, m := range reEmailIn.FindAllStringSubmatch(s, 8) {
-		if !notTLD[strings.ToLower(m[1])] {
-			return true
+	return len(emailsIn(s, 8)) > 0
+}
+
+// emailsIn returns where the addresses among a text's first n matches start and
+// end, or among all of them for -1. A file can be named after one, as in
+// jane@example.com.pdf: then it ends before the extension. In logo@2x.png and
+// pkg@1.2.0.min.js, the @ comes before an image's scale or a version.
+func emailsIn(s string, n int) (out [][2]int) {
+	for _, m := range reEmailIn.FindAllStringSubmatchIndex(s, n) {
+		a, b := m[0], m[3]
+		if notTLD[strings.ToLower(s[m[2]:b])] {
+			b = m[2] - 1
+			if isDigitASCII(s[a+strings.IndexByte(s[a:b], '@')+1]) || !IsEmail(s[a:b]) ||
+				beforeExtension[strings.ToLower(s[strings.LastIndexByte(s[:b], '.')+1:b])] {
+				continue
+			}
 		}
+		out = append(out, [2]int{a, b})
 	}
-	return false
+	return out
 }
 
 // phoneShape reports whether s looks like a phone number. strict means the

@@ -560,11 +560,12 @@ func readEmails(s string) []emailRead {
 	}
 	var out []emailRead
 	last := 0 // where the address before ends
-	for _, m := range reEmailIn.FindAllStringSubmatchIndex(s, -1) {
-		if notTLD[strings.ToLower(s[m[2]:m[3]])] {
-			continue
+	for _, m := range emailsIn(s, -1) {
+		from := 0
+		if last > 0 && s[last] == '_' { // it joins the two, as in a chat's name
+			from = last + 1
 		}
-		e := emailRead{tail: localStart(s, 0, m[0]), end: m[1]}
+		e := emailRead{tail: localStart(s, from, m[0]), end: m[1]}
 		// An address glued to the one before keeps today's reading.
 		e.start = pastApostrophes(s, min(last, e.tail), e.tail)
 		if reservedEmail(s[m[0]:m[1]]) {
@@ -873,7 +874,7 @@ func findIPSpans(v *TextView) []Span {
 		for end > i && s[end-1] == '.' {
 			end--
 		}
-		if (j == len(s) || !isWordByte(s[j])) && strings.Count(s[i:end], ":") >= 2 {
+		if (end < j || j == len(s) || !isWordByte(s[j])) && strings.Count(s[i:end], ":") >= 2 {
 			if ip, err := netip.ParseAddr(s[i:end]); err == nil && ip.Is6() && !ip.IsLoopback() && !ip.IsUnspecified() {
 				out = append(out, Span{Start: i, End: end, Kind: SpanIP})
 			}

@@ -109,14 +109,19 @@ func Template(key string) KeyTemplate {
 		}
 	}
 	s := key
-	s = replaceAll(s, reEmailIn, func(m string) bool {
-		if notTLD[strings.ToLower(m[strings.LastIndexByte(m, '.')+1:])] {
-			return false
+	if mails := emailsIn(key, -1); mails != nil {
+		var b strings.Builder
+		end := 0
+		for _, m := range mails {
+			b.WriteString(key[end:m[0]])
+			b.WriteByte('*')
+			end = m[1]
 		}
+		b.WriteString(key[end:])
+		s = b.String()
 		mark(kindEmail)
 		carries = model.CatEmail
-		return true
-	})
+	}
 	s = replaceIPv4(s, func() {
 		mark(kindIP)
 		if carries == "" {
