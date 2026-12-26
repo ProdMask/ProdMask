@@ -52,6 +52,9 @@ var (
 	reGroups = regexp.MustCompile(`^[a-z0-9]+(?:[-_.][a-z0-9]+)+$`)
 	// A number with its unit: 30days.
 	rePeriod = regexp.MustCompile(`(?i)^\d+(?:(?:sec(?:ond)?|min(?:ute)?|hour|day|week|month|year)s?|k?hz)$`)
+	// One PHP-serialized switch, number or text, as some shops store every
+	// setting: b:1; i:60; d:0.5; s:4:"Auto";.
+	reSerialized = regexp.MustCompile(`(?s)^(?:[bid]:([-+.\dE]+)|s:\d+:"(.*)");$`)
 )
 
 var (
@@ -244,6 +247,15 @@ const maxPWMarks = 512
 func looksTyped(t string) bool {
 	return len(t) >= 6 && strings.ContainsFunc(t, unicode.IsLower) && strings.ContainsFunc(t, unicode.IsDigit) &&
 		!reGroups.MatchString(t) && !rePeriod.MatchString(t)
+}
+
+// unwrapScalar returns the text a PHP-serialized switch, number or text
+// holds, and any other value as it is.
+func unwrapScalar(t string) string {
+	if m := reSerialized.FindStringSubmatch(t); m != nil {
+		return m[1] + m[2]
+	}
+	return t
 }
 
 // addPassword counts a value for password judgements.

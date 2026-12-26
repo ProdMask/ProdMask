@@ -379,6 +379,32 @@ func TestSecretKeyNames(t *testing.T) {
 	}
 }
 
+// A shop may serialize every setting on its own: b:1; is a switch and
+// s:4:"Auto"; a mode, not a password of two kinds of character.
+func TestSerializedSettings(t *testing.T) {
+	var cases []pwCase
+	for name, v := range map[string]string{"accountPasswordCheck": "b:1;", "mailerPassword": "b:0;", "defaultPasswordEncoder": `s:4:"Auto";`,
+		"acmePassword2": "d:0.5;", "acmePassword": "i:8;"} {
+		cases = append(cases, pwCase{name + " = " + v, setting("s_core_config_elements", name), []string{v},
+			model.CatPasswordHash, model.SeverityLow, model.ConfidenceLow, ""})
+	}
+	checkPW(t, append(cases,
+		pwCase{"a password", setting("s_core_config_elements", "mailerPassword"), []string{`s:8:"kQ7rT2vX";`},
+			model.CatSecret, model.SeverityCritical, model.ConfidenceHigh, "null"},
+		pwCase{"one word", setting("s_core_config_elements", "mailerPassword"), []string{`s:12:"sommerferien";`},
+			model.CatSecret, model.SeverityMedium, model.ConfidenceMedium, "null"}))
+	for _, f := range Analyze(setting("s_core_config_elements", "smtpPassword"), namedProfile("smtpPassword", `s:0:"";`)) {
+		if f.Confidence > model.ConfidenceLow {
+			t.Errorf("an empty password: got %+v", f)
+		}
+	}
+
+	flag := Analyze(setting("s_core_config_elements", "requireToken"), namedProfile("requireToken", "b:1;"))
+	if f := find(flag, model.CatSecret, ""); f == nil || f.Severity != model.SeverityLow {
+		t.Errorf("a switch under a token's name: got %+v", flag)
+	}
+}
+
 // Values that aren't typed passwords leave the finding as it was.
 func TestPasswordNotPlain(t *testing.T) {
 	checkPW(t, []pwCase{

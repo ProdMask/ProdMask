@@ -119,6 +119,10 @@ func TestMatchName(t *testing.T) {
 		{"sessions", "last_activity", "int", ""},
 		{"personal_access_tokens", "token", "varchar", model.CatSecret},
 		{"personal_access_tokens", "tokenable_type", "varchar", ""},
+		{"configuration", "PASSWORD_RESET_TOKEN_MINUTES_VALID", "", ""},
+		{"wp_options", "opening_hours_api_key", "", model.CatSecret},
+		{"wp_options", "acme_30_days_license_key", "", model.CatSecret},
+		{"settings", "api_key_days", "", ""},
 		// Generic
 		{"products", "name", "varchar", ""},
 		{"settings", "email_enabled", "tinyint", ""},

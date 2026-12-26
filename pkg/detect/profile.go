@@ -271,7 +271,8 @@ func (p *Profile) addScalar(t string) {
 	if reCode.MatchString(t) {
 		p.CodeLike++
 	}
-	if flagWords[strings.ToLower(t)] {
+	scalar := unwrapScalar(t)
+	if scalar == "" || flagWords[strings.ToLower(scalar)] { // s:0:""; is an empty setting
 		p.Flag++
 	}
 	switch {
@@ -283,7 +284,7 @@ func (p *Profile) addScalar(t string) {
 		p.FieldName++
 	}
 	p.MaxDigits = max(p.MaxDigits, countDigits(t))
-	p.addPassword(t)
+	p.addPassword(scalar)
 	if reDigitsOnly.MatchString(t) {
 		p.Whole++
 	}

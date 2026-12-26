@@ -357,16 +357,22 @@ func buildRules() []nameRule {
 			r.after = words(passwordShown)
 			return r
 		}(),
-		rule(model.CatSecret, tStr|tBin|tJSON,
-			"secret|secrets|api key|access key|secret key|private key|client secret|consumer secret|consumer key|"+
-				"auth key|access token|refresh token|auth token|remember token|reset token|rp token|activation key|"+
-				"session token|session tokens|verification token|api token|bearer token|webhook secret|signing secret|"+
-				"two factor secret|two factor recovery codes|recovery codes|recovery keys|otp secret|totp secret|mfa secret|"+
-				"passphrase|credentials|credential|license key|licence key|token|tokens|salt|smtp pass|mail pass|"+
-				"mailserver pass|email pass|app password|application password|login key|api signature|"+
-				"ftp pass|sftp pass|ssh pass|db pass|database pass|proxy pass|imap pass|pop pass|api pass|"+
-				"twitter ckey|twitter csecret|twitter asecret|twitter atoken",
-			secretNot),
+		func() nameRule {
+			r := rule(model.CatSecret, tStr|tBin|tJSON,
+				"secret|secrets|api key|access key|secret key|private key|client secret|consumer secret|consumer key|"+
+					"auth key|access token|refresh token|auth token|remember token|reset token|rp token|activation key|"+
+					"session token|session tokens|verification token|api token|bearer token|webhook secret|signing secret|"+
+					"two factor secret|two factor recovery codes|recovery codes|recovery keys|otp secret|totp secret|mfa secret|"+
+					"passphrase|credentials|credential|license key|licence key|token|tokens|salt|smtp pass|mail pass|"+
+					"mailserver pass|email pass|app password|application password|login key|api signature|"+
+					"ftp pass|sftp pass|ssh pass|db pass|database pass|proxy pass|imap pass|pop pass|api pass|"+
+					"twitter ckey|twitter csecret|twitter asecret|twitter atoken",
+				secretNot)
+			// How long one is good for: reset_token_minutes. Before it they say
+			// whose it is, as in opening_hours_api_key.
+			r.after = words("minutes hours days seconds")
+			return r
+		}(),
 		func() nameRule {
 			// Keys that say in their own name that they are secret.
 			r := rule(model.CatSecret, tStr|tBin, "encryption key|shared key", "public")
