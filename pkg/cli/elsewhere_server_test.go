@@ -20,6 +20,16 @@ func magentoTables(prefix string) []string {
 	}
 }
 
+// phpArray serializes pairs of a key and a value, already serialized, as PHP does.
+func phpArray(pairs ...string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "a:%d:{", len(pairs)/2)
+	for i := 0; i < len(pairs); i += 2 {
+		fmt.Fprintf(&b, `s:%d:"%s";%s`, len(pairs[i]), pairs[i], pairs[i+1])
+	}
+	return b.String() + "}"
+}
+
 // cronEvent is one event of WordPress's cron option.
 func cronEvent(at int, hook, args string) string {
 	return fmt.Sprintf(`i:%d;a:1:{s:%d:"%s";a:1:{s:32:"40cd750bba9870f18aada2478b24840a";a:3:{s:8:"schedule";s:5:"daily";s:4:"args";%ss:8:"interval";i:86400;}}}`,
@@ -71,6 +81,13 @@ func TestScanFindsWhatStandsElsewhere(t *testing.T) {
 			effect{Label: "send email", Item: "system/smtp/disable", Severity: "medium"}},
 		{"buckaroo", append(magentoTables(""), config("", "buckaroo_magento2/account/active", "1", "payment/buckaroo_magento2_ideal/active", "2")), pays("payment/buckaroo_magento2_ideal")},
 		{"on_as_2", append(magentoTables(""), config("", "payment/zz_card/active", "2", "payment/zz_card/sandbox_flag", "0")), pays("payment/zz_card")},
+		{"woo_paypal", append(shopTables(), options+"('woocommerce_ppcp-gateway_settings', '"+phpArray("enabled", `s:3:"yes";`)+"'), "+
+			"('woocommerce-ppcp-data-common', '"+phpArray("merchant_connected", "b:1;", "sandbox_merchant", "b:0;", "client_secret", `s:0:"";`)+"')"),
+			pays("woocommerce-ppcp-data-common")},
+		{"woo_square", append(shopTables(), options+"('wc_square_settings', '"+phpArray("enable_sandbox", `s:2:"no";`)+"'), "+
+			"('wc_square_access_tokens', '"+phpArray("production", `s:1:"x";`)+"')"), pays("wc_square_settings")},
+		{"woo_mollie", append(shopTables(), options+"('mollie-payments-for-woocommerce_test_mode_enabled', 'no'), "+
+			"('mollie-payments-for-woocommerce_live_api_key', 'live_fixture')"), pays("mollie-payments-for-woocommerce_live_api_key")},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			dsn := makeDatabase(t, "prodmask_cli_fixture_else_"+c.name, c.statements...)
@@ -82,11 +99,17 @@ func TestScanFindsWhatStandsElsewhere(t *testing.T) {
 	}
 }
 
-// TestScanSaysWhatItCannotTell scans databases where a payment method is on and
-// nothing the scan knows names its mode, where PayPal is in sandbox by Magento's
-// shared setting, and where a second Magento shop stands beside the first. The
-// report's warnings say so, and the gate passes.
+// TestScanSaysWhatItCannotTell scans databases where a payment service is on and
+// nothing the scan knows names its mode, where PayPal is in sandbox, by the settings
+// its plugin uses today or by Magento's shared one, and where a second Magento shop
+// stands beside the first. The report's warnings say so. The gate counts only the
+// services' keys, which are findings themselves.
 func TestScanSaysWhatItCannotTell(t *testing.T) {
+	const options = "INSERT INTO wp_options (option_name, option_value) VALUES "
+	var many []string // more settings that name a mode than one read takes
+	for i := range 2100 {
+		many = append(many, fmt.Sprintf("('woocommerce_carrier_%d_settings', '%s')", i, phpArray("enabled", `s:3:"yes";`, "test_mode", `s:3:"yes";`)))
+	}
 	unknown := func(what, names string) string {
 		return "could not tell whether these " + what + " are live, since no setting the scan knows names their mode: " + names +
 			". --fail-on doesn't count them. In a copy, switch off any that could do something real, such as take a payment"
@@ -97,8 +120,17 @@ func TestScanSaysWhatItCannotTell(t *testing.T) {
 		code       int
 		want       []string
 	}{
+		{"woo_no_mode", append(shopTables(), options+"('woocommerce_razorpay_settings', '"+phpArray("enabled", `s:3:"yes";`, "key_secret", `s:14:"fixture-secret";`)+"'), "+
+			"('woocommerce_new_order_settings', '"+phpArray("enabled", `s:2:"no";`)+"')"), ExitFindings, []string{unknown("WooCommerce services that hold keys", "razorpay")}},
+		{"woo_password_or_token", append(shopTables(), options+"('woocommerce_zz_pay_settings', '"+phpArray("enabled", `s:3:"yes";`, "apiPassword", `s:14:"fixture-secret";`)+"'), "+
+			"('woocommerce_zz_till_settings', '"+phpArray("enabled", `s:3:"yes";`, "access_token", `s:14:"fixture-secret";`)+"')"),
+			ExitFindings, []string{unknown("WooCommerce services that hold keys", "zz_pay and zz_till")}},
+		{"woo_too_many", append(shopTables(), options+strings.Join(many, ", ")), ExitError,
+			[]string{"read only the first 2,000 WooCommerce settings of wp_options that name a mode, so a live payment gateway can be missing from this report"}},
 		{"magento_paypal_sandbox", append(magentoTables(""),
 			"INSERT INTO core_config_data (path, value) VALUES ('payment/paypal_express/active', '1'), ('paypal/wpp/sandbox_flag', '1')"), ExitOK, nil},
+		{"woo_paypal_moved", append(shopTables(), options+"('woocommerce-ppcp-settings', '"+phpArray("enabled", "b:1;", "sandbox_on", "b:0;")+"'), "+
+			"('woocommerce-ppcp-data-common', '"+phpArray("merchant_connected", "b:1;", "sandbox_merchant", "b:1;")+"')"), ExitOK, nil},
 		{"magento_two_shops", append(append(magentoTables("a_"), magentoTables("b_")...),
 			"INSERT INTO a_core_config_data (path, value) VALUES ('payment/klarna_kp/active', '1')",
 			"INSERT INTO b_core_config_data (path, value) VALUES ('payment/zz_card/active', '1'), ('payment/zz_card/sandbox_flag', '0')"), ExitOK,

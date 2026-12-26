@@ -119,9 +119,10 @@ func TestScanFindsRenewals(t *testing.T) {
 // TestScanFindsCrowdedOutSettings scans databases where more other settings than
 // one read takes, stored first, have names like the one that matters.
 func TestScanFindsCrowdedOutSettings(t *testing.T) {
-	var shipping, titles, recipients []string
-	for i := range 320 {
+	var shipping, carriers, titles, recipients []string
+	for i := range 2100 {
 		shipping = append(shipping, fmt.Sprintf(`('woocommerce_flat_rate_%d_settings', 'a:2:{s:5:"title";s:9:"Flat rate";s:4:"cost";s:1:"5";}')`, i+1))
+		carriers = append(carriers, fmt.Sprintf(`('woocommerce_carrier_%[1]d_settings', 'a:2:{s:7:"enabled";s:3:"yes";s:7:"api_key";s:17:"invented-key-%04[1]d";}')`, i+1))
 	}
 	for i := range 100100 {
 		titles = append(titles, fmt.Sprintf("('payment/method_%06d/title', 'Pay later')", i))
@@ -140,6 +141,9 @@ func TestScanFindsCrowdedOutSettings(t *testing.T) {
 		want         []effect
 	}{
 		{"gateway", "high", append(shopTables(), options+strings.Join(shipping, ", "),
+			options+`('woocommerce_stripe_settings', 'a:2:{s:7:"enabled";s:3:"yes";s:8:"testmode";s:2:"no";}')`),
+			[]effect{{Label: "take live payments", Item: "woocommerce_stripe_settings", Severity: "high"}}},
+		{"gateway_keys", "high", append(shopTables(), options+strings.Join(carriers, ", "),
 			options+`('woocommerce_stripe_settings', 'a:2:{s:7:"enabled";s:3:"yes";s:8:"testmode";s:2:"no";}')`),
 			[]effect{{Label: "take live payments", Item: "woocommerce_stripe_settings", Severity: "high"}}},
 		{"magento", "high", []string{

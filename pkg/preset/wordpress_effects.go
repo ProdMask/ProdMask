@@ -2,6 +2,7 @@ package preset
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -16,6 +17,8 @@ import (
 // staff notifications, form mail and connected services. On multisite each
 // kind is one side effect for the whole network, with a site count.
 func (e *env) wordpressEffects(prefixes []string, base string, shops []string) {
+	sort.Strings(e.modeless)
+	e.warnModes("WooCommerce services that hold keys", slices.Compact(e.modeless))
 	e.wordpressCron(prefixes, base)
 	e.wooStaffEmails(shops)
 	e.recipientSettings(prefixes)
@@ -249,20 +252,27 @@ var wooStaffEmails = []struct{ option, label string }{
 	{"woocommerce_failed_order_settings", "failed"},
 }
 
+// Those it sends to the customer when an order changes, which are on by default
+// too.
+var wooCustomerEmails = []string{"woocommerce_customer_on_hold_order_settings", "woocommerce_customer_processing_order_settings",
+	"woocommerce_customer_completed_order_settings", "woocommerce_customer_refunded_order_settings"}
+
 func (e *env) wooStaffEmails(shops []string) {
-	siteCount := 0
+	siteCount, customers := 0, false
 	var table, item string
 	on := map[string]bool{}
 	for _, p := range shops {
-		keys := make([]string, len(wooStaffEmails))
-		for i, m := range wooStaffEmails {
-			keys[i] = m.option
+		keys := slices.Clone(wooCustomerEmails)
+		for _, m := range wooStaffEmails {
+			keys = append(keys, m.option)
 		}
 		opts := e.options(model.SeverityNone, p+"options", "option_name", "option_value", keys)
+		isOn := func(option string) bool {
+			return !strings.EqualFold(strings.TrimSpace(detect.Flatten(opts[option])["enabled"]), "no")
+		}
 		enabled := false
 		for _, m := range wooStaffEmails {
-			raw, ok := opts[m.option]
-			if ok && strings.EqualFold(strings.TrimSpace(detect.Flatten(raw)["enabled"]), "no") {
+			if !isOn(m.option) {
 				continue
 			}
 			on[m.label] = true
@@ -273,6 +283,7 @@ func (e *env) wooStaffEmails(shops []string) {
 		}
 		if enabled {
 			siteCount++
+			customers = customers || slices.ContainsFunc(wooCustomerEmails, isOn)
 			if table == "" {
 				table = p + "options"
 			}
@@ -288,6 +299,9 @@ func (e *env) wooStaffEmails(shops []string) {
 		}
 	}
 	lead := fmt.Sprintf("WooCommerce emails store staff about %s orders%s", joinAnd(kinds), sites(siteCount))
+	if customers {
+		lead += ", and customers about their own"
+	}
 	rest := "; staging would email them too"
 	e.sideEffect(model.SideEffect{
 		Platform: wc, Kind: "email", Label: "email store staff", Table: table, Item: item,

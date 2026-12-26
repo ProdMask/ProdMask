@@ -110,6 +110,8 @@ type env struct {
 	schema  *model.Schema
 	res     *Result
 	timeout time.Duration
+
+	modeless []string // WooCommerce's services that are on, hold a key and name no mode
 }
 
 // Detect recognises platforms and collects their hints and side effects.
@@ -218,10 +220,13 @@ func (e *env) failed(hides model.Severity, err error) {
 }
 
 // tooMany says that a read gave its most, and that something can stand behind
-// that. For a gate, it counts as a read that failed.
+// that. For a gate, it counts as a read that failed, unless it hides nothing the
+// gate counts.
 func (e *env) tooMany(hides model.Severity, most, missing string) {
 	e.warn("read only the first " + most + ", so " + missing + " can be missing from this report")
-	e.res.Unfinished = append(e.res.Unfinished, model.Unfinished{What: model.UnfinishedRead, CouldHide: hides, Why: model.TooMany})
+	if hides > model.SeverityNone {
+		e.res.Unfinished = append(e.res.Unfinished, model.Unfinished{What: model.UnfinishedRead, CouldHide: hides, Why: model.TooMany})
+	}
 }
 
 // rows runs a small query and returns its rows as strings. hides is what a

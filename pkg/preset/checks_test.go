@@ -319,7 +319,9 @@ func TestFailedReads(t *testing.T) {
 		}, 13, []read{
 			{"db_version", critical, options},
 			{"FROM `wp_options` WHERE `option_name` IN (?,?,?,?,?,?,?) wp_mail_smtp", critical, options},
-			{"woocommerce-ppcp-settings", critical, "could not read WooCommerce payment settings: timed out"},
+			{"woocommerce-ppcp-data-common", high, options},
+			{"OR option_value LIKE '%key%' OR option_value LIKE '%secret%' OR option_value LIKE '%token%' OR option_value LIKE '%pass%') ORDER BY", critical,
+				"could not read WooCommerce payment settings: timed out"},
 			{"FROM `wp_wc_webhooks`", high, "could not count webhooks: timed out"},
 			{"hook LIKE", critical, "could not count scheduled subscription payments: timed out"},
 			{"SELECT COUNT(*) FROM `wp_actionscheduler_actions`", medium, "could not count scheduled actions: timed out"},
@@ -483,9 +485,17 @@ func lostKey(whole, res *Result) string {
 }
 
 // TestTooManySettings checks that settings past the most a check reads aren't
-// passed as if they had been read.
+// passed as if they had been read. WooCommerce's read takes those that name a
+// mode first, so what is left behind them can't be a live gateway.
 func TestTooManySettings(t *testing.T) {
-	const methods = "read only the first 100,000 payment settings of core_config_data, so a live payment method can be missing from this report"
+	shop := map[string][]string{"wp_wc_orders": {"id"}}
+	wpTables("wp_", shop)
+	const (
+		methods = "read only the first 100,000 payment settings of core_config_data, so a live payment method can be missing from this report"
+		modes   = "read only the first 2,000 WooCommerce settings of wp_options that name a mode, so a live payment gateway can be missing from this report"
+		keys    = "read only the first 2,000 WooCommerce settings of wp_options that name a mode or hold a key, so a service with a key and no mode can be missing from this report"
+	)
+	carrier := func(mode string) []string { return []string{"woocommerce_carrier_settings", `{"enabled":"no"}`, mode} }
 	for _, c := range []struct {
 		name      string
 		tables    map[string][]string
@@ -493,9 +503,13 @@ func TestTooManySettings(t *testing.T) {
 		rows      int
 		row, last []string
 		want      string
+		hides     model.Severity // for the gate
 	}{
-		{"Magento, as many as are read", magentoShop("", map[string][]string{}), "LIMIT 100001", 100000, []string{"payment/card/active", "0", "stores", "1"}, nil, ""},
-		{"Magento, one more", magentoShop("", map[string][]string{}), "LIMIT 100001", 100001, []string{"payment/card/active", "0", "stores", "1"}, nil, methods},
+		{"Magento, as many as are read", magentoShop("", map[string][]string{}), "LIMIT 100001", 100000, []string{"payment/card/active", "0", "stores", "1"}, nil, "", 0},
+		{"Magento, one more", magentoShop("", map[string][]string{}), "LIMIT 100001", 100001, []string{"payment/card/active", "0", "stores", "1"}, nil, methods, model.SeverityHigh},
+		{"WooCommerce, as many as are read", shop, "DESC, option_name LIMIT 2001", 2000, carrier("1"), nil, "", 0},
+		{"WooCommerce, one more", shop, "DESC, option_name LIMIT 2001", 2001, carrier("1"), nil, modes, model.SeverityCritical},
+		{"WooCommerce, one more that names no mode", shop, "DESC, option_name LIMIT 2001", 2001, carrier("1"), carrier("0"), keys, model.SeverityNone},
 	} {
 		rows := slices.Repeat([][]string{c.row}, c.rows)
 		if c.last != nil {
@@ -511,7 +525,10 @@ func TestTooManySettings(t *testing.T) {
 		var want []string
 		var unfinished []model.Unfinished
 		if c.want != "" {
-			want, unfinished = []string{c.want}, []model.Unfinished{{What: "platform read", CouldHide: model.SeverityHigh, Why: "too many rows"}}
+			want = []string{c.want}
+		}
+		if c.hides > model.SeverityNone {
+			unfinished = []model.Unfinished{{What: "platform read", CouldHide: c.hides, Why: "too many rows"}}
 		}
 		if !slices.Equal(warnings, want) || !slices.Equal(res.Unfinished, unfinished) {
 			t.Errorf("%s: warnings %q and unfinished %v, want %q and %v", c.name, warnings, res.Unfinished, want, unfinished)

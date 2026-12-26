@@ -2,7 +2,9 @@ package preset
 
 import (
 	"fmt"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/ProdMask/ProdMask/pkg/dbconn"
@@ -361,7 +363,7 @@ func (e *env) woocommerce(p, b string, opts map[string]string) {
 	e.rel(wc, p+"actionscheduler_actions", "group_id", p+"actionscheduler_groups", "group_id")
 	e.rel(wc, p+"actionscheduler_logs", "action_id", p+"actionscheduler_actions", "action_id")
 
-	e.online(func() { e.wooGateways(p) })
+	e.online(func() { e.wooGateways(p, e.wooAccounts(p)) })
 	e.online(func() { e.wooWebhooks(p) })
 	e.online(func() { e.actionScheduler(p) })
 }
@@ -374,14 +376,30 @@ func yes(v string) bool {
 	return false
 }
 
-func (e *env) wooGateways(p string) {
+// wooGateways finds the payment gateways that are on in live mode, by their
+// woocommerce_<gateway>_settings, and keeps those with a key and no mode for a
+// warning. moved is wooAccounts'.
+func (e *env) wooGateways(p string, moved bool) {
 	opts := p + "options"
 	if !e.has(opts, "option_name", "option_value") {
 		return
 	}
-	rows, err := e.rows(model.SeverityCritical, "SELECT option_name, LEFT(option_value, 65535) FROM "+sample.QuoteIdent(opts)+
-		" WHERE (option_name LIKE ? ESCAPE '!' OR option_name = 'woocommerce-ppcp-settings') AND ("+holdsLiveWord("option_value")+") LIMIT 300",
+	// Those that name a mode come first: a shop can have hundreds that hold only a
+	// key, such as a carrier's for every shipping zone.
+	const most = 2000
+	mode := "(" + holdsLiveWord("option_value") + ")"
+	rows, err := e.rows(model.SeverityCritical, "SELECT option_name, LEFT(option_value, 65535), "+mode+" FROM "+sample.QuoteIdent(opts)+
+		" WHERE (option_name LIKE ? ESCAPE '!' OR option_name = 'woocommerce-ppcp-settings') AND ("+mode+
+		" OR option_value LIKE '%key%' OR option_value LIKE '%secret%' OR option_value LIKE '%token%' OR option_value LIKE '%pass%')"+
+		" ORDER BY "+mode+" DESC, option_name LIMIT "+strconv.Itoa(most+1),
 		"woocommerce!_%!_settings")
+	switch {
+	case len(rows) <= most:
+	case rows[most][2] == "1":
+		e.tooMany(model.SeverityCritical, "2,000 WooCommerce settings of "+opts+" that name a mode", "a live payment gateway")
+	default: // what is left names no mode, so none of it can be a live gateway
+		e.tooMany(model.SeverityNone, "2,000 WooCommerce settings of "+opts+" that name a mode or hold a key", "a service with a key and no mode")
+	}
 	if err != nil {
 		e.warn(fmt.Sprintf("could not read WooCommerce payment settings: %s", dbconn.ErrorText(err)))
 		return
@@ -389,19 +407,23 @@ func (e *env) wooGateways(p string) {
 	for _, r := range rows {
 		name, kv := r[0], detect.Flatten(r[1])
 		live, known := liveMode(kv)
-		if !known {
-			continue
-		}
-		if v, ok := kv["enabled"]; ok && !yes(v) {
+		on, named := kv["enabled"]
+		if named && !yes(on) || !known && (!named || !holdsKey(kv)) {
 			continue
 		}
 		if meta := e.res.Meta[opts]; meta != nil {
 			meta.Probe = append(meta.Probe, name) // so its keys get checked for secrets
 		}
-		if !live {
+		if moved && name == "woocommerce-ppcp-settings" {
 			continue
 		}
 		id := strings.TrimSuffix(strings.TrimPrefix(name, "woocommerce_"), "_settings")
+		if !known {
+			e.modeless = append(e.modeless, id)
+		}
+		if !live {
+			continue
+		}
 		lead := fmt.Sprintf("Payment gateway %q is enabled in live mode", detect.ShowKey(id))
 		e.sideEffect(model.SideEffect{
 			Platform: wc, Kind: "payments", Label: "take live payments", Table: opts, Item: detect.ShowKey(name),
@@ -409,6 +431,63 @@ func (e *env) wooGateways(p string) {
 			Fix: "Switch the gateway to test or sandbox mode and remove the live keys in the copy",
 		})
 	}
+}
+
+// keyWords are the words in the names of settings that hold a credential.
+var keyWords = []string{"key", "secret", "token", "pass", "password", "passphrase"}
+
+// holdsKey reports whether a service's settings hold a credential, going by
+// their names. A yes or a number under such a name isn't one.
+func holdsKey(kv map[string]string) bool {
+	for path, v := range kv {
+		if len(v) >= 8 && slices.ContainsFunc(detect.NameWords(path[strings.LastIndexByte(path, '.')+1:]), func(w string) bool {
+			return slices.Contains(keyWords, w)
+		}) {
+			return true
+		}
+	}
+	return false
+}
+
+// wooAccounts finds the gateways that keep their mode outside
+// woocommerce_<gateway>_settings, by the live account a shop is connected to. It
+// reports whether PayPal Payments has moved to the settings read here: then
+// woocommerce-ppcp-settings holds the mode of before, which the plugin no longer
+// goes by.
+func (e *env) wooAccounts(p string) (moved bool) {
+	const (
+		paypal       = "woocommerce-ppcp-data-common"
+		paypalMoved  = "woocommerce_ppcp-settings-migration-is-done"
+		square       = "wc_square_settings"
+		squareTokens = "wc_square_access_tokens"
+		mollie       = "mollie-payments-for-woocommerce_live_api_key"
+		mollieTest   = "mollie-payments-for-woocommerce_test_mode_enabled"
+	)
+	opts := e.options(model.SeverityHigh, p+"options", "option_name", "option_value", []string{paypal, paypalMoved, square, squareTokens, mollie, mollieTest})
+	merchant := detect.Flatten(opts[paypal])
+	connected := yes(merchant["merchant_connected"])
+	for _, g := range []struct {
+		name, item, keys string // the setting that names it, and the one that holds its keys
+		live             bool
+	}{
+		{"PayPal Payments", paypal, paypal, connected && !yes(merchant["sandbox_merchant"])},
+		{"Square", square, squareTokens, detect.Flatten(opts[squareTokens])["production"] != "" && !yes(detect.Flatten(opts[square])["enable_sandbox"])},
+		{"Mollie", mollie, mollie, strings.HasPrefix(opts[mollie], "live_") && !yes(opts[mollieTest])},
+	} {
+		if meta := e.res.Meta[p+"options"]; meta != nil && opts[g.keys] != "" {
+			meta.Probe = append(meta.Probe, g.keys) // so they get checked for secrets
+		}
+		if !g.live {
+			continue
+		}
+		lead := g.name + " is connected in live mode"
+		e.sideEffect(model.SideEffect{
+			Platform: wc, Kind: "payments", Label: "take live payments", Table: p + "options", Item: g.item,
+			Severity: model.SeverityHigh, Lead: lead, Summary: lead,
+			Fix: "Disconnect it in the copy, or connect it to a sandbox account",
+		})
+	}
+	return connected || yes(opts[paypalMoved])
 }
 
 func (e *env) wooWebhooks(p string) {
