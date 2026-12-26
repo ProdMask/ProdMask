@@ -94,7 +94,7 @@ See [examples/README.md](examples/README.md) for PowerShell steps and instructio
 Multi-arch images (`linux/amd64`, `linux/arm64`) are published to GHCR. Pin a version:
 
 ```bash
-docker run --rm ghcr.io/prodmask/prodmask:0.19.0 version
+docker run --rm ghcr.io/prodmask/prodmask:0.20.0 version
 ```
 
 ### Go
@@ -161,14 +161,14 @@ prodmask scan --project /var/www/shop
 
 ```bash
 PRODMASK_PASSWORD='…' docker run --rm --network host -e PRODMASK_PASSWORD \
-  ghcr.io/prodmask/prodmask:0.19.0 scan --dsn 'mysql://prodmask_ro@127.0.0.1:3306/shop'
+  ghcr.io/prodmask/prodmask:0.20.0 scan --dsn 'mysql://prodmask_ro@127.0.0.1:3306/shop'
 ```
 
 To write a report file from Docker on Linux:
 
 ```bash
 docker run --rm --network host -e PRODMASK_PASSWORD --user "$(id -u):$(id -g)" -v "$PWD:/work" \
-  ghcr.io/prodmask/prodmask:0.19.0 scan --dsn 'mysql://prodmask_ro@127.0.0.1:3306/shop' \
+  ghcr.io/prodmask/prodmask:0.20.0 scan --dsn 'mysql://prodmask_ro@127.0.0.1:3306/shop' \
   --format markdown --out report.md
 ```
 
@@ -207,7 +207,7 @@ PRODMASK_PASSWORD='…' prodmask mcp --check --dsn 'mysql://agent@db.internal:33
 Or run over Docker:
 
 ```bash
-docker run --rm -i -e PRODMASK_DSN -e PRODMASK_PASSWORD ghcr.io/prodmask/prodmask:0.19.0 mcp
+docker run --rm -i -e PRODMASK_DSN -e PRODMASK_PASSWORD ghcr.io/prodmask/prodmask:0.20.0 mcp
 ```
 
 If you are pointing an agent at a database already masked by ProdMask Pro, pass `--copy` instead so the agent reads the masked values directly. See [docs/coding-agents.md](docs/coding-agents.md) for client setup examples, limits, and exact login requirements.
@@ -255,7 +255,7 @@ A zero count is not proof that no real values remain: only a sample is hashed, a
 Pin the action to a release tag. It downloads that release, verifies it against `checksums.txt`, passes credentials strictly via environment variables, and fails on findings at or above `fail-on` (default: `high`):
 
 ```yaml
-- uses: ProdMask/ProdMask@v0.19.0
+- uses: ProdMask/ProdMask@v0.20.0
   id: prodmask
   with:
     dsn: ${{ secrets.STAGING_DSN }}
@@ -288,7 +288,7 @@ Set `PRODMASK_DSN` and `PRODMASK_PASSWORD` as masked CI/CD variables:
 ```yaml
 prodmask:
   image:
-    name: ghcr.io/prodmask/prodmask:0.19.0
+    name: ghcr.io/prodmask/prodmask:0.20.0
     entrypoint: [""]
   script:
     - prodmask scan --fail-on high
