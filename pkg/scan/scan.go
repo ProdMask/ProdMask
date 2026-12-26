@@ -560,7 +560,9 @@ var metaPairs = [][2]string{
 }
 
 // vagueKeys are key columns that say little on their own: their table's
-// name must have a settings word, and their tables get no key-shape guard.
+// name must have a settings word, and then they get no key-shape guard, or
+// end in one (detect.EndsInSettings). That says less: stockoptions may hold
+// people and what they own, so there they get it.
 var vagueKeys = map[string]bool{"name": true, "path": true, "param": true}
 
 var settingsWords = map[string]bool{"meta": true, "metadata": true, "option": true, "options": true,
@@ -603,7 +605,8 @@ func anyWord(ws []string, set map[string]bool) bool {
 // read, so a pair with one isn't a key/value table.
 func genericMeta(t *model.Table, pr *preset.Result) *preset.MetaTable {
 	tw := detect.Tokens(t.Name)
-	settings := anyWord(tw, settingsWords)
+	word := anyWord(tw, settingsWords)
+	settings := word || slices.ContainsFunc(tw, detect.EndsInSettings)
 	lowerName := strings.ToLower(t.Name)
 	labels := !settings && (anyWord(tw, labelTableWords) || strings.Contains(lowerName, "i18n") ||
 		strings.Contains(lowerName, "l10n"))
@@ -616,7 +619,7 @@ func genericMeta(t *model.Table, pr *preset.Result) *preset.MetaTable {
 		if v == nil || !sample.Sampleable(v) || !textKey(k) || (vagueKeys[pair[0]] && !settings) || hinted(k, v) {
 			continue
 		}
-		return &preset.MetaTable{Key: k.Name, Value: v.Name, Labels: labels, Guard: !vagueKeys[pair[0]]}
+		return &preset.MetaTable{Key: k.Name, Value: v.Name, Labels: labels, Guard: !vagueKeys[pair[0]] || !word}
 	}
 	for _, k := range t.Columns {
 		lower := strings.ToLower(k.Name)

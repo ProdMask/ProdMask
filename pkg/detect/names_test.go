@@ -537,6 +537,13 @@ func TestMatchNameInContext(t *testing.T) {
 		{"pass_live", "sms gateways", model.CatSecret},
 		{"pass2", "erp connections", model.CatSecret},
 		{"soap_pass", "acme erp settings", model.CatSecret},
+		// A server that keeps names in lower case makes appSetting appsetting.
+		{"pass", "appsetting acme sms", model.CatSecret},
+		{"sms/acme/pass", "appsetting", model.CatSecret},
+		{"acme_payment_pass", "siteconfig", model.CatSecret},
+		{"acme_payment_pass", "uploadoptions", model.CatSecret},
+		{"acme_payment_pass", "petadoptions", ""},
+		{"partner_pass", "customerpreferences", ""},
 		// As before: a service's word above is enough for the services the
 		// rules knew, and a client's or an account's is a person's.
 		{"pass", "ftp servers", model.CatSecret},

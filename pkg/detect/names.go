@@ -1,6 +1,8 @@
 package detect
 
 import (
+	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/ProdMask/ProdMask/pkg/model"
@@ -214,7 +216,7 @@ func ofSystem(tokens, alt, ctx []string, systems map[string]bool) bool {
 	if systems[last] && !sharedWords[last] {
 		return true
 	}
-	return (connectionWords[last] || anyIn(ctx, settingWords)) && anyIn(before, systems) && !anyIn(before, passNotWords)
+	return (connectionWords[last] || slices.ContainsFunc(ctx, forSettings)) && anyIn(before, systems) && !anyIn(before, passNotWords)
 }
 
 // signedInTo reports whether what stands above a bare pass says it belongs
@@ -231,13 +233,32 @@ func signedInTo(ctx []string, systems map[string]bool) bool {
 			continue
 		}
 		for _, w := range ctx {
-			if w != s && (settingWords[w] || connectionWords[w]) {
+			if w != s && (forSettings(w) || connectionWords[w]) {
 				return true
 			}
 		}
 	}
 	return false
 }
+
+// settingsEnds are the words for settings that a table's name may also end
+// in with nothing between. A server that keeps names in lower case, as one on
+// Windows does by default, makes appSetting appsetting.
+var settingsEnds = []string{"setting", "settings", "config", "configuration", "options"}
+
+// reAdOptions is the end of uploadoptions, threadoptions or leadoptions, which
+// are options. Any other word in adoptions, such as petadoptions, isn't.
+var reAdOptions = regexp.MustCompile(`(?:load|read|lead|head)options$`)
+
+// EndsInSettings reports whether a word of a table's name ends in a word for
+// settings, as appsetting does.
+func EndsInSettings(w string) bool {
+	return (!strings.HasSuffix(w, "adoptions") || reAdOptions.MatchString(w)) &&
+		slices.ContainsFunc(settingsEnds, func(end string) bool { return strings.HasSuffix(w, end) })
+}
+
+// forSettings reports whether a word above a name says that it is a setting's.
+func forSettings(w string) bool { return settingWords[w] || EndsInSettings(w) }
 
 // PeopleWord reports whether a word names people, as users or members do.
 func PeopleWord(w string) bool { return peopleWords[w] }
