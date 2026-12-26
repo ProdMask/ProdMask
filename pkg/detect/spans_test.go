@@ -649,6 +649,36 @@ func TestSpanHashes(t *testing.T) {
 	})
 }
 
+// TestSpanHashesBesideSigns: where a hash's format says where it ends, the signs
+// of its alphabet can stand beside it, as at the end of a sentence.
+func TestSpanHashesBesideSigns(t *testing.T) {
+	salt := strings.Repeat("aB3./", 11)[:53]
+	bcrypt, phpass := "$2y$10$"+salt, "$P$B"+strings.Repeat("x7Y", 10)
+	argon := "$argon2id$v=19$m=65536,t=4,p=1$" + strings.Repeat("c2Fs", 5) + "$" + strings.Repeat("aGFz", 10)
+	django := "pbkdf2_sha256$600000$fixtureSalt$" + strings.Repeat("aB3d", 10) + "aB3="
+	cases := map[string][]string{
+		"set to " + argon + ".":      {argon},
+		"set to " + argon + ".txt":   {argon},
+		"set to " + argon + "$":      nil,
+		"set to " + django + ".":     {django},
+		"set to " + django + ". No":  {django},
+		"set to " + django + ".part": nil, // in its alphabet a full stop can be a part of it
+	}
+	for _, h := range []string{bcrypt, phpass} {
+		for _, sign := range []string{".", ". No", ".txt", "=", "+", "/"} {
+			cases["set to "+h+sign] = []string{h}
+		}
+		for _, sign := range []string{".", "/"} {
+			cases["set to "+sign+h] = []string{h}
+		}
+		for _, more := range []string{"x", "7", "$"} { // a part of something longer
+			cases["set to "+more+h] = nil
+			cases["set to "+h+more] = nil
+		}
+	}
+	checkSpans(t, SpanPasswordHash, cases)
+}
+
 // TestFindSpansOverlaps checks the order: earlier finders win, then longer
 // spans; spans a finder gets wrong are dropped.
 func TestFindSpansOverlaps(t *testing.T) {

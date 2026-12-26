@@ -480,11 +480,27 @@ var hashFinders = func() []hashFormat {
 }()
 
 // The bytes that can't come before or after a hash: its alphabet, and the
-// padding of base64 tails.
+// padding of base64 tails. A hash that starts with $ says by its length or its
+// alphabet where it ends, so of those only a letter, a digit or another $ makes
+// it part of something longer.
 var (
 	setHashBefore = charSet("A-Za-z0-9./$")
 	setHashAfter  = charSet("A-Za-z0-9./$+=")
+	setDollarHash = charSet("A-Za-z0-9$")
 )
+
+// hashAlone reports whether the hash s[a:b] isn't a part of something longer. A
+// full stop that ends a sentence never is.
+func hashAlone(s string, a, b int) bool {
+	before, after := &setHashBefore, &setHashAfter
+	if s[a] == '$' {
+		before, after = &setDollarHash, &setDollarHash
+	}
+	if a > 0 && before[s[a-1]] {
+		return false
+	}
+	return b == len(s) || !after[s[b]] || s[b] == '.' && (b+1 == len(s) || !isWordByte(s[b+1]))
+}
 
 func findHashSpans(v *TextView) []Span {
 	s := v.Text
@@ -495,7 +511,7 @@ func findHashSpans(v *TextView) []Span {
 	for _, f := range hashFinders {
 		for _, loc := range f.re.FindAllStringIndex(s, -1) {
 			a, b := loc[0], loc[1]
-			if b-a < 30 || b-a > 512 || a > 0 && setHashBefore[s[a-1]] || b < len(s) && setHashAfter[s[b]] {
+			if b-a < 30 || b-a > 512 || !hashAlone(s, a, b) {
 				continue
 			}
 			out = append(out, Span{Start: a, End: b, Kind: SpanPasswordHash, Detail: f.name})
