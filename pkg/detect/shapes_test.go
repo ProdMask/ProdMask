@@ -1,6 +1,7 @@
 package detect
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -110,6 +111,58 @@ func TestAnalyzeValuesRuleOutNames(t *testing.T) {
 	fs = Analyze(subject("users", "website", "varchar"), namedProfile("website", repeat(5, "https://blog.fixture.test")...))
 	if f := find(fs, model.CatWebsite, ""); f == nil || f.Confidence == model.ConfidenceLow {
 		t.Errorf("website: got %+v", fs)
+	}
+}
+
+// A country, a region or a gender is kept as it is in a copy, so one name alone
+// isn't enough where the values are addresses.
+func TestAnalyzeAddressesInPlaces(t *testing.T) {
+	street := func(i int) string { return fmt.Sprintf("%d Alder Lane, Fernhollow", 10+i) }
+	mix := func(n, streets int, place string) []string {
+		out := repeat(n, place)
+		for i := range streets {
+			out[i] = street(i)
+		}
+		return out
+	}
+	long := strings.Repeat("a note about the order that somebody typed here ", 2)
+	for _, c := range []struct {
+		name   string
+		cat    model.Category
+		values []string
+		low    bool
+	}{
+		{"country", model.CatCountry, mix(40, 40, ""), true},
+		{"country", model.CatCountry, mix(40, 2, "Greece"), true}, // one in twenty
+		{"country", model.CatCountry, mix(41, 2, "Greece"), false},
+		{"nationality", model.CatCountry, mix(5, 1, "Greek"), true},
+		{"region", model.CatRegion, repeat(5, "Κηφισίας 44, Μαρούσι"), true},
+		{"gender", model.CatGender, repeat(5, long), true},
+		{"country", model.CatCountry, repeat(5, "210 555 0101"), true},
+		{"country", model.CatCountry, repeat(5, "Fernhollow,10,Alder Lane"), true},
+		{"country", model.CatCountry, []string{"United Kingdom of Great Britain and Northern Ireland", "GR", "300", "South Georgia and the South Sandwich Islands"}, false},
+		{"province", model.CatRegion, []string{"Region 12", "US-CA", "Île-de-France", "Bosnia and Herzegovina", "75"}, false},
+		{"province", model.CatRegion, repeat(5, "Περιφέρεια Ανατολικής Μακεδονίας και Θράκης"), false},
+		{"county", model.CatRegion, append(repeat(30, "La Matanza"), "25 de Mayo"), false},
+		// A code before the name, and a lone sign that isn't one of an address.
+		{"country", model.CatCountry, repeat(5, "840 - United States"), false},
+		{"region", model.CatRegion, repeat(5, "75 – Île de France"), false},
+		{"country", model.CatCountry, repeat(5, "United States - 840"), false},
+		{"gender", model.CatGender, repeat(5, "1 - Male"), false},
+		{"region", model.CatRegion, repeat(5, "Fernhollow - Alder Lane 12"), true},
+		{"region", model.CatRegion, repeat(5, "Alder Lane\n12\nFernhollow"), true},
+		{"region", model.CatRegion, repeat(5, long[:62]), true},
+		{"region", model.CatRegion, repeat(5, long[:60]), false},
+		{"gender", model.CatGender, []string{"f", "m", "prefer not to say", "non-binary"}, false},
+	} {
+		fs := Analyze(subject("customers", c.name, "varchar"), namedProfile(c.name, c.values...))
+		f := find(fs, c.cat, "")
+		if f == nil {
+			t.Fatalf("%s: got %+v", c.name, fs)
+		}
+		if low := f.Confidence == model.ConfidenceLow; low != c.low || low != strings.Contains(f.Note, "as an address has") {
+			t.Errorf("%s %q: %v, note %q", c.name, c.values[0], f.Confidence, f.Note)
+		}
 	}
 }
 

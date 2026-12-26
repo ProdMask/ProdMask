@@ -82,6 +82,9 @@ type Profile struct {
 	// (Crypto), text with spaces and no merge tags (Spaced), whole numbers
 	// (Whole), and zeros among them (Zero).
 	Opaque, Push, Inline, URL, Crypto, Spaced, Whole, Zero int
+	// AddressLike counts values that are more than a country's or a region's
+	// name (addressLike).
+	AddressLike int
 
 	// pw counts what each value could be under a password's name, split by
 	// whether it mixes two or more kinds of character. pwMarks counts the
@@ -284,6 +287,9 @@ func (p *Profile) addScalar(t string) {
 		p.FieldName++
 	}
 	p.MaxDigits = max(p.MaxDigits, countDigits(t))
+	if addressLike(t) {
+		p.AddressLike++
+	}
 	p.addPassword(scalar)
 	if reDigitsOnly.MatchString(t) {
 		p.Whole++

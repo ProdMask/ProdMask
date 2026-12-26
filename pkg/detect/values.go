@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 var (
@@ -223,6 +224,28 @@ func isIP(s string) bool {
 func containsIP(s string) bool {
 	for _, m := range reIPv4In.FindAllString(s, 8) {
 		if _, err := netip.ParseAddr(m); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// addressLike reports whether t is more than the name of a country, a region or
+// a gender: longer than any of them, or three words or more with a number among
+// them, as an address has. A few places are named so, as Argentina's 25 de Mayo.
+func addressLike(t string) bool {
+	if utf8.RuneCountInString(t) > 60 {
+		return true
+	}
+	words, number := 0, false
+	for w := range strings.FieldsFuncSeq(t, func(r rune) bool { return r == ',' || unicode.IsSpace(r) }) {
+		if !strings.ContainsFunc(w, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) {
+			words, number = 0, false // 840 - United States: a code and a name
+			continue
+		}
+		words++
+		number = number || isDigitASCII(w[0])
+		if words >= 3 && number {
 			return true
 		}
 	}

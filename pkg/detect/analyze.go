@@ -268,6 +268,10 @@ var oneValue = map[model.Category]bool{model.CatEmail: true, model.CatPasswordHa
 // flagOK lists the categories whose values may legitimately be on/off flags.
 var flagOK = map[model.Category]bool{model.CatGender: true, model.CatCountry: true, model.CatRegion: true, model.CatCardMeta: true}
 
+// placeOrGender lists the categories a copy keeps as they are because a value is
+// one of a few names, so a column with other text in it isn't one of them.
+var placeOrGender = map[model.Category]bool{model.CatCountry: true, model.CatRegion: true, model.CatGender: true}
+
 // needsDigits gives, for categories whose values always contain digits,
 // how many at least one value must hold: an ID or account number, or a
 // birth date or year, has four or more; a postcode may have one (SW1A 1AA).
@@ -412,6 +416,10 @@ func judge(base model.Finding, nm *NameMatch, source string, tokens []string, p 
 				case textual[nm.Category] && ratio(p.Crypto, p.NonEmpty) >= 0.5:
 					f.Confidence = model.ConfidenceLow
 					f.Note = appendNote(f.Note, "sampled values look like cryptocurrency addresses")
+				case placeOrGender[nm.Category] && ratio(p.AddressLike, p.NonEmpty) >= 0.05:
+					f.Confidence = model.ConfidenceLow
+					f.Note = appendNote(f.Note, fmt.Sprintf("%d of %d sampled values are too long for a %s or have a number among their words, as an address has",
+						p.AddressLike, p.NonEmpty, label))
 				case labelLike(nm.Category, p):
 					f.Confidence = model.ConfidenceLow
 					f.Note = appendNote(f.Note, "sampled values look like field names, placeholders or flags")
