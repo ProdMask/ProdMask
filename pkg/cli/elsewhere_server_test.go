@@ -3,6 +3,7 @@ package cli
 import (
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -19,9 +20,17 @@ func magentoTables(prefix string) []string {
 	}
 }
 
-// TestScanFindsWhatStandsElsewhere scans databases with one live payment method
-// whose mode stands in another setting than its own.
+// cronEvent is one event of WordPress's cron option.
+func cronEvent(at int, hook, args string) string {
+	return fmt.Sprintf(`i:%d;a:1:{s:%d:"%s";a:1:{s:32:"40cd750bba9870f18aada2478b24840a";a:3:{s:8:"schedule";s:5:"daily";s:4:"args";%ss:8:"interval";i:86400;}}}`,
+		at, len(hook), hook, args)
+}
+
+// TestScanFindsWhatStandsElsewhere scans databases with one live thing that
+// stands where the platform checks didn't look: late in WordPress's cron
+// option, or in another setting than the payment method's own.
 func TestScanFindsWhatStandsElsewhere(t *testing.T) {
+	const options = "INSERT INTO wp_options (option_name, option_value) VALUES "
 	config := func(prefix string, pairs ...string) string {
 		var rows []string
 		for i := 0; i < len(pairs); i += 2 {
@@ -29,12 +38,27 @@ func TestScanFindsWhatStandsElsewhere(t *testing.T) {
 		}
 		return "INSERT INTO " + prefix + "core_config_data (path, value) VALUES " + strings.Join(rows, ", ")
 	}
+	cron := func(events ...string) string {
+		return options + "('updraft_service', 's3'), ('cron', '" + fmt.Sprintf("a:%d:{", len(events)+1) + strings.Join(events, "") + `s:7:"version";i:2;}')`
+	}
+	var many []string
+	for i := range 1000 {
+		many = append(many, cronEvent(1700000000+60*i, "fixture_cleanup", "a:0:{}"))
+	}
+	var numbers strings.Builder
+	for i := range 5200 {
+		fmt.Fprintf(&numbers, "i:%d;i:7;", i)
+	}
+	backup := cronEvent(1800000000, "updraft_backup", "a:0:{}")
+	backups := effect{Label: "upload backups", Item: "updraft_service", Severity: "high"}
 	pays := func(item string) effect { return effect{Label: "take live payments", Item: item, Severity: "high"} }
 	for _, c := range []struct {
 		name       string
 		statements []string
 		want       effect
 	}{
+		{"long_cron", append(shopTables(), cron(append(slices.Clone(many), backup)...)), backups},
+		{"many_arguments", append(shopTables(), cron(cronEvent(1700000000, "fixture_sync", "a:1:{i:0;a:5200:{"+numbers.String()+"}}"), backup)), backups},
 		{"paypal_express", append(magentoTables(""), config("", "payment/paypal_express/active", "1", "paypal/wpp/sandbox_flag", "0")), pays("payment/paypal_express")},
 		{"paypal_no_flag", append(magentoTables(""), config("", "payment/payflowpro/active", "1")), pays("payment/payflowpro")},
 		{"adyen", append(magentoTables(""), config("", "payment/adyen_cc/active", "1", "payment/adyen_abstract/demo_mode", "0")), pays("payment/adyen_abstract")},

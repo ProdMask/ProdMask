@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/ProdMask/ProdMask/pkg/dbconn"
 	"github.com/ProdMask/ProdMask/pkg/detect"
 	"github.com/ProdMask/ProdMask/pkg/model"
 	"github.com/ProdMask/ProdMask/pkg/sample"
@@ -48,20 +49,46 @@ var cronLabels = []cronLabel{
 	{"um_", "Ultimate Member jobs", false, ""},
 }
 
-// cronEvents counts the events of a cron option by hook. WordPress keeps
-// timestamp → hook → hash of the arguments → {schedule, args, interval}.
-func cronEvents(raw string) map[string]int {
-	counts := map[string]int{}
+// cronEvents counts the events of a cron option by hook, and reports whether
+// that's all of them. WordPress keeps timestamp → hook → hash of the arguments →
+// {schedule, args, interval}, and writes the option's version after the events,
+// so an option that was cut, or is too long to walk, shows none.
+func cronEvents(raw string) (counts map[string]int, all bool) {
+	counts = map[string]int{}
 	detect.Walk(raw, func(path []string, _ string) {
-		if len(path) == 4 && path[3] == "schedule" {
+		switch {
+		case len(path) == 4 && path[3] == "schedule":
 			counts[path[1]]++
+		case len(path) == 1 && path[0] == "version":
+			all = true
 		}
 	})
-	return counts
+	return counts, all
+}
+
+// cronHooks adds to named the hooks of cronLabels that stand anywhere in a
+// site's cron option, which the server looks through whole: a backup can stand
+// behind thousands of other events.
+func (e *env) cronHooks(table string, named map[string]bool) {
+	var holds []string
+	var args []any
+	for _, l := range cronLabels {
+		holds = append(holds, "option_value LIKE ? ESCAPE '!'")
+		args = append(args, `%"`+strings.ReplaceAll(l.prefix, "_", "!_")+"%")
+	}
+	rows, err := e.rows(model.SeverityHigh, "SELECT "+strings.Join(holds, ", ")+" FROM "+sample.QuoteIdent(table)+" WHERE option_name = 'cron'", args...)
+	if err != nil {
+		e.warn(fmt.Sprintf("could not look through the scheduled events of %s: %s", table, dbconn.ErrorText(err)))
+	}
+	for _, r := range rows {
+		for i, l := range cronLabels {
+			named[l.prefix] = named[l.prefix] || r[i] == "1"
+		}
+	}
 }
 
 func (e *env) wordpressCron(prefixes []string, base string) {
-	total, siteCount, truncated := 0, 0, false
+	total, siteCount, partial := 0, 0, false
 	byHook := map[string]int{}
 	labels := map[string]bool{}
 	people := false
@@ -75,7 +102,7 @@ func (e *env) wordpressCron(prefixes []string, base string) {
 		if raw == "" {
 			continue
 		}
-		counts := cronEvents(raw)
+		counts, all := cronEvents(raw)
 		n := 0
 		for hook, c := range counts {
 			n += c
@@ -86,7 +113,16 @@ func (e *env) wordpressCron(prefixes []string, base string) {
 		}
 		total += n
 		siteCount++
-		truncated = truncated || len(raw) >= 65535
+		named := map[string]bool{} // the hooks of cronLabels it schedules, by prefix
+		for hook := range counts {
+			for _, l := range cronLabels {
+				named[l.prefix] = named[l.prefix] || strings.HasPrefix(hook, l.prefix)
+			}
+		}
+		if !all {
+			partial = true
+			e.cronHooks(p+"options", named)
+		}
 		if table == "" {
 			table = p + "options"
 		}
@@ -94,26 +130,24 @@ func (e *env) wordpressCron(prefixes []string, base string) {
 			"tracking": yes(opts["woocommerce_allow_tracking"]),
 			"geoip":    detect.Flatten(opts["woocommerce_maxmind_geolocation_settings"])["license_key"] != "",
 		}
-		for hook := range counts {
-			for _, l := range cronLabels {
-				if !strings.HasPrefix(hook, l.prefix) || (l.needs != "" && !on[l.needs]) {
-					continue
+		for _, l := range cronLabels {
+			if !named[l.prefix] || (l.needs != "" && !on[l.needs]) {
+				continue
+			}
+			labels[l.label] = true
+			people = people || l.people
+			if l.prefix == "updraft_backup" {
+				backups = true
+				services, from := opts["updraft_service"], p+"options"
+				if services == "" {
+					// Network-activated, UpdraftPlus keeps its settings for the network.
+					services = e.options(model.SeverityHigh, base+"sitemeta", "meta_key", "meta_value", []string{"updraft_service"})["updraft_service"]
+					from = base + "sitemeta"
 				}
-				labels[l.label] = true
-				people = people || l.people
-				if l.prefix == "updraft_backup" {
-					backups = true
-					services, from := opts["updraft_service"], p+"options"
-					if services == "" {
-						// Network-activated, UpdraftPlus keeps its settings for the network.
-						services = e.options(model.SeverityHigh, base+"sitemeta", "meta_key", "meta_value", []string{"updraft_service"})["updraft_service"]
-						from = base + "sitemeta"
-					}
-					if s := updraftServices(services); len(s) > 0 {
-						backupServices = append(backupServices, s...)
-						if backupTable == "" {
-							backupTable = from
-						}
+				if s := updraftServices(services); len(s) > 0 {
+					backupServices = append(backupServices, s...)
+					if backupTable == "" {
+						backupTable = from
 					}
 				}
 			}
@@ -133,7 +167,7 @@ func (e *env) wordpressCron(prefixes []string, base string) {
 		including = ", including " + joinAnd(named)
 	}
 	atLeast := ""
-	if truncated {
+	if partial {
 		atLeast = "at least "
 	}
 	sev := model.SeverityLow

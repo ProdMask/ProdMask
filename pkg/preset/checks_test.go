@@ -302,7 +302,7 @@ func TestFailedReads(t *testing.T) {
 		}, map[string]string{
 			"wp_options/woocommerce_version":      "9.4.0",
 			"wp_options/wp_mail_smtp":             `{"mail":{"mailer":"smtp"}}`,
-			"wp_options/cron":                     `{"1700000000":{"updraft_backup":{"a1":{"schedule":"daily"}}}}`,
+			"wp_options/cron":                     `{"1700000000":{"updraft_backup":{"a1":{"schedule":"daily"}}},"version":2}`,
 			"wp_options/ops_recipient":            "ops@fixture-store.gr",
 			"wp_options/jetpack_private_options":  `{"blog_token":"x"}`,
 			"wp_sitemeta/updraft_service":         "s3",
