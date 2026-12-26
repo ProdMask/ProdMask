@@ -215,12 +215,37 @@ func buildRules() []nameRule {
 		r.last = true
 		return r
 	}
+	// numbered gives each word the ways a column spells its number out:
+	// contact_no, contact_number, contact_num.
+	numbered := func(names string) string {
+		var alts []string
+		for _, n := range strings.Split(names, "|") {
+			alts = append(alts, n+" no", n+" number", n+" num")
+		}
+		return strings.Join(alts, "|")
+	}
+	// ending lets a rule's words only end a name, but for a trailing number.
+	ending := func(r nameRule) nameRule {
+		r.last = true
+		return r
+	}
 	// Words that make a phone's or a national ID's name say something about it.
 	const phoneAbout = "verified verify verification confirmed type code country prefix ext extension " + timeWords +
 		" status notification notifications consent theme app device os version model brand optin opt template " +
 		"score scores pagescore interactive speed pagespeed menu breakpoint layout width height"
 	const idAbout = "type country expiry expires issued verified status exempt class rate rates amount percent included " +
 		"inclusive display request requested valid"
+	// Names of a phone that don't say phone, and other countries' own names for
+	// their national IDs.
+	const phoneWords = "landline|land line|contactno|mobileno|cellno|telno|mobno|phno"
+	const countryIDs = "aadhaar|aadhar|adhaar|adhar|cnic|dni|curp|cuil|cedula|personnummer|fodselsnummer|tckn|kimlik|" +
+		"emirates id|iqama|civil id|nric"
+	// A bare contact, cell or mob names other things too.
+	morePhones := numbered("contact|cell|mob|ph|gsm|viber") + "|" + phoneWords
+	moreIDs := "national identity|" + numbered("nic|nid") + "|" + countryIDs
+	// Before the last word they say that the first one is what the column holds:
+	// address_as_per_cnic is an address.
+	const linking = " per on in from of for by via with"
 	rules := []nameRule{
 		func() nameRule {
 			r := rule(model.CatPasswordHash, tStr|tBin,
@@ -302,11 +327,16 @@ func buildRules() []nameRule {
 				"heading text"),
 		rule(model.CatPhone, tStr|tBigInt|tNum,
 			"phone|phones|telephone|tel|mobile|fax|msisdn|cell phone|phone number|mobile number|whatsapp|sms number", phoneAbout),
-		// In an INT, only the words that can't name a count or a flag, as mobile
-		// and fax often do there, and only where they end the name, so
+		// Here these words end the name: company_contact_no is a phone. Where more
+		// follows, other kinds come first; see the end of the list.
+		apart(ending(rule(model.CatPhone, tStr|tBigInt|tNum, morePhones, phoneAbout+linking))),
+		// In an INT, only the words that can't name a count or a flag, as mobile,
+		// fax and viber often do there, and only where they end the name, so
 		// phone_calls isn't one.
 		numberRule(model.CatPhone, tPlainInt,
-			"phone|telephone|msisdn|cell phone|phone number|telephone number|mobile number|phone no|telephone no|mobile no", phoneAbout),
+			"phone|telephone|msisdn|cell phone|"+numbered("phone|telephone|mobile"), phoneAbout),
+		apart(numberRule(model.CatPhone, tPlainInt,
+			numbered("contact|cell|mob|ph|gsm|viber|tel|fax|whatsapp|landline")+"|"+phoneWords, phoneAbout)),
 		rule(model.CatIPAddress, tStr|tInt|tBin|tInet,
 			"ip|ip address|ipv4|ipv6|remote addr|remote ip|client ip|x forwarded for|forwarded for|real ip|"+
 				"src addr|source addr|client addr|real addr|origin addr|local addr|dst addr|dest addr",
@@ -332,11 +362,20 @@ func buildRules() []nameRule {
 				"tax number|tax code|fiscal code|codice fiscale|passport|passport number|id number|identity number|"+
 				"id card|identity card|driver license|drivers license|driving licence|driving license|afm|amka|cpf|cnpj|"+
 				"pesel|bsn|nif|nie", idAbout),
+		apart(ending(rule(model.CatNationalID, tStr, moreIDs, idAbout+linking))),
+		func() nameRule {
+			// Only alone: order_id_no is an order's, emp_id_no an employer's.
+			r := apart(rule(model.CatNationalID, tStr, "id no|idno", ""))
+			r.exact = true
+			return r
+		}(),
 		// As a number, only IDs of digits, and only the words that can't name a
 		// reference, as tax_id usually does there, or an amount, as
 		// social_security_wages does.
 		numberRule(model.CatNationalID, tPlainInt|tBigInt,
-			"ssn|ssn number|social security|social security number|nin|afm|amka|cpf|cnpj|pesel|bsn", idAbout),
+			"ssn|"+numbered("ssn")+"|social security|social security number|nin|afm|amka|cpf|cnpj|pesel|bsn", idAbout),
+		apart(numberRule(model.CatNationalID, tPlainInt|tBigInt,
+			"national id|"+numbered("national id|nic|nid|"+countryIDs)+"|"+countryIDs, idAbout)),
 		rule(model.CatBankAccount, tStr|tBigInt,
 			"iban|bank account|bank account number|account number|routing number|sort code",
 			"type name holder verified country currency status"),
@@ -457,6 +496,13 @@ func buildRules() []nameRule {
 			r.last, r.keepOut = true, true
 			return r
 		}(),
+		// The same words anywhere in a name, once no other kind of data claims it:
+		// cnic_address is an address, contact_no_note a note.
+		apart(rule(model.CatPhone, tStr|tBigInt|tNum, morePhones, phoneAbout)),
+		apart(rule(model.CatNationalID, tStr, moreIDs, idAbout)),
+		// A bare gsm or viber is a phone only at the end: viber_username is a
+		// login.
+		apart(ending(rule(model.CatPhone, tStr|tBigInt|tNum, "gsm|viber", phoneAbout))),
 	}
 	return rules
 }

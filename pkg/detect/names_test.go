@@ -323,6 +323,39 @@ func TestMatchName(t *testing.T) {
 			t.Errorf("%s.%s (%s): got %q, want %q", c.table, c.column, c.dataType, got, c.want)
 		}
 	}
+	// Phones and national IDs under names that don't say so, and names that
+	// hold the same words and are something else, or say too little.
+	for want, columns := range map[model.Category]string{
+		model.CatPhone: "contact_no contact_number contact_num cell_number mob_no ph_num landline land_line gsm user_gsm gsm_number " +
+			"viber contact_viber viber_2 viber_no contactno mobileno cellno telno mobno phno aadhaar_mobile " +
+			"company_contact_no contact_person_cell_no billing_address_landline contact_no_2 contact_no_home landline_office",
+		model.CatNationalID: "aadhaar aadhar_no adhaar adhar cnic dni curp cuil cedula personnummer fodselsnummer tckn kimlik emirates_id " +
+			"iqama civil_id nric nic_no nid_number id_no idno national_identity account_holder_cnic cnic_father nid_number_nominee " +
+			"name_as_per_cnic",
+		model.CatSecret:     "viber_webhook gsm_webhook landline_webhook viber_token contact_number_token",
+		model.CatUsername:   "viber_username",
+		model.CatCardNumber: "pan",
+		// Another kind's word behind the new ones says what the column holds.
+		model.CatFreeText: "contact_note contact_no_note cell_number_remarks cnic_notes message_viber",
+		model.CatAddress: "cnic_address aadhaar_card_address nric_address landline_address " +
+			"address_as_per_cnic address_on_aadhaar address_as_in_nric address_from_aadhaar address_for_contact_no " +
+			"address_of_cnic address_by_cnic address_via_cnic address_with_cnic",
+		model.CatPersonName: "cnic_full_name dni_first_name contact_no_contact_person first_name_as_per_aadhaar",
+		model.CatCity:       "cedula_city contact_no_city",
+		model.CatCompany:    "contact_no_company",
+		"": "contact cell mob ph nic nid cell_node viber_name viber_user gsm_operator gsm_signal contact_no_verified cell_no_type " +
+			"verified_contact_no status_cnic order_id_no emp_id_no item_idno cnic_type nic_no_status rfc cpr voter_id tin ein rut cuit",
+	} {
+		for _, column := range strings.Fields(columns) {
+			var got model.Category
+			if m := MatchName(NameWords(column), Tokens("customers"), tStr); m != nil {
+				got = m.Category
+			}
+			if got != want {
+				t.Errorf("%s: got %q, want %q", column, got, want)
+			}
+		}
+	}
 }
 
 // Paths are named in the context of the table, the column or meta key
@@ -489,6 +522,16 @@ func TestWebhookAndCredentialNames(t *testing.T) {
 	}
 }
 
+// A key such as maria viber must not read as a label, so the key guard doesn't
+// know these words.
+func TestNewWordsStayApart(t *testing.T) {
+	for _, w := range strings.Fields("mob ph gsm viber landline nic nid dni curp cnic") {
+		if KnownWord(w) {
+			t.Errorf("the key guard knows %q", w)
+		}
+	}
+}
+
 // TestNumberColumns: national IDs in an INT or a BIGINT, and phone numbers in
 // an INT, are found by the words that can't name a reference, a count, an
 // amount or a flag there. The values settle what a name can't.
@@ -510,15 +553,19 @@ func TestNumberColumns(t *testing.T) {
 		mask     string
 		on, none string // types it's found on, and not
 	}{
-		{"ssn customer_ssn social_security social_security_number ssn_number nin afm amka cpf cnpj pesel bsn", model.CatNationalID, "fake_number",
+		{"ssn customer_ssn social_security social_security_number ssn_number nin afm amka cpf cnpj pesel bsn " +
+			"ssn_no national_id national_id_no nic_no nid_number aadhaar cnic_no dni cedula emirates_id", model.CatNationalID, "fake_number",
 			"int integer bigint", "tinyint smallint mediumint decimal"},
-		{"phone telephone phone_number telephone_number mobile_number phone_no telephone_no mobile_no cell_phone msisdn home_phone phone1 phone_2", model.CatPhone, "fake_phone",
+		{"id_no national_identity", model.CatNationalID, "hash", "varchar", "int bigint decimal"},
+		{"phone telephone phone_number telephone_number mobile_number phone_no telephone_no mobile_no cell_phone msisdn home_phone phone1 phone_2 " +
+			"contact_no contact_num cell_number mob_no ph_no landline landline_no gsm_no viber_number contactno " +
+			"phone_num tel_no fax_no whatsapp_number", model.CatPhone, "fake_phone",
 			"int integer bigint decimal", "tinyint smallint mediumint"},
-		{"mobile tel fax", model.CatPhone, "fake_phone", "bigint decimal", "tinyint smallint mediumint int"},
+		{"mobile tel fax gsm viber", model.CatPhone, "fake_phone", "bigint decimal", "tinyint smallint mediumint int"},
 	} {
 		for _, column := range strings.Fields(c.columns) {
 			for _, typ := range strings.Fields(c.on) {
-				if fs := find(column, typ); len(fs) != 1 || fs[0].Category != c.cat || fs[0].Mask != c.mask {
+				if fs := find(column, typ); len(fs) != 1 || fs[0].Category != c.cat || fs[0].Mask != c.mask || fs[0].Confidence != model.ConfidenceMedium {
 					t.Errorf("%s %s: %+v, want %s with %s", column, typ, fs, c.cat, c.mask)
 				}
 			}
@@ -532,7 +579,7 @@ func TestNumberColumns(t *testing.T) {
 	// References, amounts, counts and flags; and UK numbers, which have letters.
 	for _, column := range strings.Fields("tax_id vat_id vat tax_number id_number ssn_id ssn_hash social_security_wages social_security_tax " +
 		"national_insurance national_insurance_contribution nino phone_id phone_type phone_verified phone_count phone_calls phone_orders " +
-		"verified_phone verified_ssn") {
+		"verified_phone verified_ssn contact_no_calls nic_no_order") {
 		if fs := find(column, "int"); len(fs) != 0 {
 			t.Errorf("%s int: %+v, want nothing", column, fs)
 		}
@@ -546,6 +593,8 @@ func TestNumberColumns(t *testing.T) {
 		{"ssn", []string{"900112345", "900198765"}, true},
 		{"phone", []string{"1", "2", "3"}, false},
 		{"phone", []string{"0", "1", "1"}, false},
+		{"contact_num", []string{"3", "12", "40"}, false},
+		{"cell_number", []string{"1", "2", "3", "4", "5", "6", "7", "8", "9"}, false},
 		{"ssn", []string{"0", "1", "1"}, false},
 		{"bsn", []string{"17", "18", "21"}, false},
 		{"bsn", []string{"4001", "4002", "4005"}, false},       // references

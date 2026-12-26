@@ -257,6 +257,8 @@ func TestAnalyzeNumberColumns(t *testing.T) {
 		{"account_number", "bigint", []string{"12345678901", "98765432109"}, model.CatBankAccount, "fake_number"},
 		{"imei", "bigint", []string{"356938035643809", "490154203237518"}, model.CatDeviceID, "fake_number"},
 		{"mobile", "bigint", []string{"12125550101", "12125550102", "12125550103"}, model.CatPhone, "fake_phone"},
+		{"contact_no", "bigint", []string{"2025550101", "2025550102", "2025550103"}, model.CatPhone, "fake_phone"},
+		{"nic_no", "int", []string{"1234567", "2345678"}, model.CatNationalID, "fake_number"},
 		{"card_number", "bigint", []string{"4242424242424242", "5555555555554444"}, model.CatCardNumber, "test_card"},
 		{"gender", "int", []string{"1", "2", "1"}, model.CatGender, "keep"},
 		{"birth_year", "int", []string{"1985", "1990", "2001"}, model.CatDateOfBirth, "null"},
