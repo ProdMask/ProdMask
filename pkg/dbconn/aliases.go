@@ -15,8 +15,12 @@ type Aliases struct {
 	Tables map[string]string
 	// Twice holds the names defined more than once, as by a subquery
 	// reusing an outer alias, and the names that stand bare more than once
-	// (see collectAliases): a column tied to one can't be placed.
+	// (see collectAliases): a column tied to one can't be placed by it alone.
 	Twice map[string]bool
+	// Mixed holds the names among Twice that the statement gives to more than
+	// one thing, as to two tables. Any other stands for one table each time,
+	// as far as the walk reads the statement.
+	Mixed map[string]bool
 	// Read lists the base tables the statement reads, each once, as
 	// written, those of its subqueries and derived tables included, and a
 	// name a CTE shares with a table. It holds no information_schema table
@@ -114,7 +118,7 @@ func memberNames(toks []stmtToken) []stmtToken {
 // only makes the alias's columns read as computed. A CTE's or derived
 // table's name is never tied, so it needs no mark.
 func collectAliases(toks []stmtToken) (Aliases, map[int]bool) {
-	al := Aliases{Tables: map[string]string{}, Twice: map[string]bool{}}
+	al := Aliases{Tables: map[string]string{}, Twice: map[string]bool{}, Mixed: map[string]bool{}}
 	quals := map[int]bool{}
 	at := func(k int) stmtToken {
 		if k < 0 || k >= len(toks) {
@@ -124,8 +128,9 @@ func collectAliases(toks []stmtToken) (Aliases, map[int]bool) {
 	}
 	define := func(name, table string) {
 		key := strings.ToLower(name)
-		if _, ok := al.Tables[key]; ok {
+		if before, ok := al.Tables[key]; ok {
 			al.Twice[key] = true
+			al.Mixed[key] = al.Mixed[key] || !strings.EqualFold(before, table)
 		}
 		al.Tables[key] = table
 	}

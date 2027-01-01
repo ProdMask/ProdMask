@@ -117,10 +117,10 @@ func glob(pattern, s string) bool {
 }
 
 // naiveQueries are an agent's naive queries for a fixture: SELECT * on each
-// table with findings, a read by primary key, a renamed column, key/value
-// reads with and without the key, each also through a subquery, a CTE and a
-// UNION with itself, the joins the scan found, SHOW CREATE TABLE, and a
-// GROUP BY on each email column.
+// table with findings, a read by primary key, a renamed column (also where the
+// statement names its table twice), key/value reads with and without the key,
+// each also through a subquery, a CTE and a UNION with itself, the joins the
+// scan found, SHOW CREATE TABLE, and a GROUP BY on each email column.
 func naiveQueries(ctx context.Context, t *testing.T, admin *sql.DB, schema *model.Schema, res *model.Result, f flags) []naive {
 	var out []naive
 	for _, tbl := range schema.Tables {
@@ -150,7 +150,9 @@ func naiveQueries(ctx context.Context, t *testing.T, admin *sql.DB, schema *mode
 			}
 			if !renamed && (c.DataType == "varchar" || c.DataType == "text" || c.DataType == "char") {
 				renamed = true
-				out = append(out, naive{sql: q("SELECT `%s` AS label FROM `%s`", c.Name, tbl.Name), renamed: map[string]string{"label": c.Name}})
+				for _, rest := range []string{"FROM `%s`", "FROM `%[1]s` WHERE (SELECT COUNT(*) FROM `%[1]s`) > 0", ", (SELECT COUNT(*) FROM `%[1]s` b) AS n FROM `%[1]s`"} {
+					out = append(out, naive{sql: q("SELECT `%s` AS label ", c.Name) + q(rest, tbl.Name), renamed: map[string]string{"label": c.Name}})
+				}
 			}
 		}
 	}

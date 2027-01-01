@@ -2,6 +2,10 @@
 
 These are the changes that can change a build's result: findings that appear, go away or change severity. A `--fail-on` gate that passed may fail after an upgrade, or the other way round. Each release's notes on GitHub have the rest.
 
+## Unreleased
+
+`prodmask mcp` now replaces a flagged column that a statement gives a new name also where the statement names its table more than once, as in `SELECT last_name AS item FROM customers WHERE id = (SELECT MAX(id) FROM customers)`, or where a column has its table's name. Until now such a column was judged by its new name and its values alone. So what has no form of its own could show as stored: names, street addresses, birth dates, ID numbers, passwords typed as they are, API keys without a known prefix, and phone numbers without a country code. If an agent read real data through `mcp` in v0.15.0 to v0.20.0, change the passwords and keys it may have read. `prodmask scan` and `prodmask leak-check` don't change, and neither does any `--fail-on` gate's result.
+
 ## v0.20.0
 
 **A `scan --fail-on` gate that passed may now fail with status 1**, when the login isn't allowed to read the whole database: the server leaves out the tables and columns such a login has no right on, and doesn't say so. Until now the report was about the rest, without a word. The cure is `SELECT` on the whole database. For a login limited on purpose, `--fail-except "the rest of the database"` lets the gate pass, and the GitHub Action has a new input for it, `fail-except`. A hash file that `leak-check hash` makes with such a login holds a line for it, so `compare --fail-on` fails against that file until the same words are given there.

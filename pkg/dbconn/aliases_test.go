@@ -181,6 +181,29 @@ func TestStatementAliasesBackstop(t *testing.T) {
 	}
 }
 
+// TestAliasesMixed: a name that stands for one table each time is Twice alone;
+// one that the statement gives to two things is Mixed too.
+func TestAliasesMixed(t *testing.T) {
+	for _, c := range []struct {
+		q, name      string
+		twice, mixed bool
+	}{
+		{"SELECT a FROM customers", "customers", false, false},
+		{"SELECT a FROM customers WHERE id = (SELECT MAX(id) FROM customers)", "customers", true, false},
+		{"SELECT a FROM customers WHERE id = (SELECT MAX(c.id) FROM customers c)", "customers", true, false},
+		{"SELECT c.a FROM customers c WHERE c.id = (SELECT MAX(c.id) FROM Customers c)", "c", true, false},
+		{"SELECT a FROM customers WHERE customers > 1", "customers", true, false},
+		{"SELECT c.a FROM customers c WHERE EXISTS (SELECT 1 FROM orders c)", "c", true, true},
+		{"SELECT a FROM customers WHERE id IN (SELECT customers.id FROM orders customers)", "customers", true, true},
+		{"SELECT a FROM customers WHERE id IN (SELECT id FROM (SELECT id FROM orders) customers)", "customers", true, true},
+		{"SELECT c.a FROM orders c WHERE c.id IN (SELECT c.id FROM customers c JOIN customers x WHERE c.id IN (SELECT c.id FROM customers c))", "c", true, true},
+	} {
+		if al := StatementAliases(c.q); al.Twice[c.name] != c.twice || al.Mixed[c.name] != c.mixed {
+			t.Errorf("%s: %s twice %v, mixed %v", c.q, c.name, al.Twice[c.name], al.Mixed[c.name])
+		}
+	}
+}
+
 // TestCollectAliasesQualifiers: the database part of each table reference,
 // and nothing else.
 func TestCollectAliasesQualifiers(t *testing.T) {

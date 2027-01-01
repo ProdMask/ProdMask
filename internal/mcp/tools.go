@@ -33,7 +33,8 @@ const (
 var notCaught = []string{
 	"a column renamed to another column of the same table and type, such as last_name AS city",
 	"computed columns, judged by their label and values only, such as CONCAT(first_name, ' ', last_name) AS customer, and a column " +
-		"renamed in a subquery, a CTE or a UNION, under a table alias used twice or named like a keyword such as offset, " +
+		"renamed in a subquery, a CTE or a UNION, or as it comes from one or from a view, under a name used for two tables or a table " +
+		"alias named like a keyword such as offset, " +
 		"or on MySQL in a GROUP BY … WITH ROLLUP; what the scan flags inside JSON or serialized text stays replaced there",
 	"people named in free text",
 	"key/value keys that neither the sample nor the name rules flag",

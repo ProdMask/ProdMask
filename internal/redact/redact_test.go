@@ -210,6 +210,67 @@ func TestAttribution(t *testing.T) {
 	}
 }
 
+// TestTableNamedTwice: a renamed column of a table that the statement names
+// more than once takes the verdict of the column it was, and a harmless one
+// keeps showing.
+func TestTableNamedTwice(t *testing.T) {
+	flagged := func(table, column string, c model.Category) model.Finding {
+		return model.Finding{Table: table, Column: column, Category: c, Severity: model.SeverityHigh, Confidence: model.ConfidenceHigh}
+	}
+	h := newHarness(false, []model.Finding{
+		flagged("customers", "surname", model.CatPersonName), flagged("customers", "mobile", model.CatPhone),
+		flagged("address", "address", model.CatAddress),
+	},
+		table("customers", "id int", "surname varchar", "mobile varchar", "plan varchar"),
+		table("orders", "id int", "customer_id int", "title varchar"),
+		table("address", "id int", "address varchar", "district varchar"))
+	const newest = " FROM customers WHERE id <= (SELECT MAX(id) FROM customers)"
+	for _, c := range []struct{ kind, col, stmt string }{
+		{"person_name", "customers.item", "SELECT surname AS item" + newest},
+		{"person_name", "customers.item", "SELECT surname AS item FROM customers WHERE id <= (SELECT MAX(c.id) FROM customers c)"},
+		{"person_name", "customers.surname", "SELECT surname FROM customers WHERE id <= (SELECT MAX(c.id) FROM customers c)"},
+		{"phone", "customers.contact", "SELECT mobile AS contact FROM customers WHERE id <= (SELECT MAX(c.id) FROM customers c)"},
+		{"person_name", "a.item", "SELECT a.surname AS item FROM customers a WHERE a.id <= (SELECT MAX(c.id) FROM customers c)"},
+		{"person_name", "a.item", "SELECT a.surname AS item FROM customers a WHERE a.id <= (SELECT MAX(a.id) FROM customers a)"},
+		{"person_name", "customers.item", "SELECT customers.surname AS item, (SELECT COUNT(*) FROM customers c WHERE c.plan = customers.plan) AS n FROM customers"},
+		{"person_name", "customers.item", "SELECT customers.surname AS item, b.plan FROM customers JOIN customers b ON b.id = customers.id + 1"},
+		{"person_name", "customers.item", "SELECT surname AS item FROM customers WHERE EXISTS (SELECT 1 FROM customers x WHERE x.plan = customers.plan AND x.id <> 0)"},
+		{"person_name", "customers.item", "SELECT surname AS item FROM customers WHERE id IN (SELECT id FROM customers WHERE plan = 'pro')"},
+		{"person_name", "customers.item", "SELECT surname AS item FROM Customers WHERE id IN (SELECT id FROM customers)"},
+		{"person_name", "customers.item", "SELECT surname AS item FROM shop.customers WHERE id IN (SELECT id FROM customers)"},
+		// Every way to write the new name, and one that another column has.
+		{"person_name", "customers.item", "SELECT surname item" + newest},
+		{"person_name", "customers.ITEM", "SELECT surname AS 'ITEM'" + newest},
+		{"person_name", "customers.item", `SELECT DISTINCT (customers.surname) "item"` + newest},
+		{"person_name", "customers.a.b", "SELECT surname AS 'a.b'" + newest},
+		{"person_name", "customers.plan", "SELECT surname AS plan" + newest},
+		// A label that the statement doesn't give: any column may be meant.
+		{"person_name", "customers.other", "SELECT surname AS item" + newest},
+		// A column that is called as its table is.
+		{"address", "address.home", "SELECT address AS home FROM address"},
+		// Two names for one label: either may be meant.
+		{"person_name", "customers.item", "SELECT plan AS item FROM customers WHERE id IN (SELECT x.id FROM (SELECT id, surname AS item FROM customers) x)"},
+
+		{"", "customers.item", "SELECT plan AS item" + newest},
+		{"", "customers.plan", "SELECT plan" + newest},
+		{"", "customers.item", "SELECT customers.plan AS item, (SELECT COUNT(*) FROM customers c WHERE c.plan = customers.plan) AS n FROM customers"},
+		{"", "customers.item", "SELECT customers.plan AS item, b.id FROM customers JOIN customers b ON b.id = customers.id + 1"},
+		{"", "customers.item", "SELECT plan AS item FROM customers WHERE EXISTS (SELECT 1 FROM customers x WHERE x.surname = customers.surname AND x.id <> 0)"},
+		{"", "customers.item", "SELECT plan AS item, surname AS who" + newest},
+		{"", "orders.item", "SELECT title AS item FROM orders WHERE id = (SELECT MAX(id) FROM orders)"},
+		{"", "orders.item", "SELECT orders.title AS item FROM orders JOIN customers ON customers.id = orders.customer_id WHERE orders.id = (SELECT MAX(id) FROM orders)"},
+		{"", "address.home", "SELECT district AS home FROM address WHERE address > ''"},
+	} {
+		out := h.run(c.stmt, []string{c.col + " VARCHAR"}, []Value{text("Quarrington")})
+		if got := out.Rows[0][0]; kindOf(got) != c.kind || c.kind == "" && got != "Quarrington" {
+			t.Errorf("%s: %v, want kind %q, notes %v", c.stmt, got, c.kind, out.Notes)
+		}
+	}
+	if got := h.run("SELECT address.id AS n, address FROM address", []string{"address.n INT"}, []Value{text("42")}).Rows[0][0]; got != "42" {
+		t.Errorf("an ID of a table that has a flagged column of its name: %v", got)
+	}
+}
+
 func TestKeyValue(t *testing.T) {
 	usermeta := table("wp_usermeta", "umeta_id int", "user_id int", "meta_key varchar", "meta_value longtext")
 	postmeta := table("wp_postmeta", "meta_id int", "post_id int", "meta_key varchar", "meta_value longtext")

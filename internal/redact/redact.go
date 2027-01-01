@@ -393,6 +393,7 @@ func (r *Redactor) plans(ctx context.Context, statement string, cols []Column, r
 			p.withhold = "withheld (the statement reads a table prodmask couldn't read as it is now; try again)"
 		case t == nil:
 			r.computed(p, names, aliases, judge)
+			r.namedTwice(p, aliases, alias, label, judge)
 		case t.IsView():
 			p.table, p.words = t.Name, detect.Tokens(t.Name)
 			p.whole = byName(t.Name, label, p.class, "a view's column: judged by its name and values")
@@ -1152,6 +1153,28 @@ func (r *Redactor) computed(p *plan, names []string, al dbconn.Aliases, judge fu
 		p.table, p.words = cands[0].Name, detect.Tokens(cands[0].Name)
 	}
 	p.whole = w
+}
+
+// namedTwice adds to a computed column's verdict that of the columns it renames,
+// where it's computed only because the statement names its table more than once,
+// as in SELECT last_name AS item FROM customers WHERE id = (SELECT MAX(id) FROM
+// customers). Where the statement doesn't say which it renames, every column of
+// the result's type counts.
+func (r *Redactor) namedTwice(p *plan, al dbconn.Aliases, alias, label string, judge func(*model.Table) scan.TableVerdict) {
+	key := strings.ToLower(alias)
+	t := r.table(al.Tables[key])
+	if !al.Twice[key] || al.Mixed[key] || t == nil || !t.IsData() {
+		return
+	}
+	from := al.Renames(label)
+	any := from["*"] || len(from) == 0 && t.Column(label) == nil && plainLabel.MatchString(label)
+	for _, c := range t.Columns {
+		if typeClass(c.DataType) == p.class && (any || from[strings.ToLower(c.Name)]) {
+			if v, _ := columnVerdict(judge(t), c.Name, "renamed: judged as the column it was"); p.whole.worse(v) {
+				p.whole = v
+			}
+		}
+	}
 }
 
 // keyValueTables summarises the key/value tables a statement names. Like
